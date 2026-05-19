@@ -1,0 +1,276 @@
+# ==========================================
+# Multi-Environment Makefile
+# Uso: make deploy-dev, make logs-qa, etc
+# ==========================================
+
+.PHONY: help deploy-dev deploy-qa deploy-prod \
+        logs-dev logs-qa logs-prod \
+        status-dev status-qa status-prod \
+        stop-dev stop-qa stop-prod \
+        clean-dev clean-qa clean-prod \
+        build-dev build-qa build-prod
+
+# Colors
+BLUE := \033[0;34m
+GREEN := \033[0;32m
+RED := \033[0;31m
+YELLOW := \033[0;33m
+NC := \033[0m # No Color
+
+# Docker compose commands
+COMPOSE_DEV := docker-compose -f docker-compose.yml -f docker-compose.dev.yml
+COMPOSE_QA := docker-compose -f docker-compose.yml -f docker-compose.qa.yml
+COMPOSE_PROD := docker-compose -f docker-compose.yml -f docker-compose.prod.yml
+
+# Default
+.DEFAULT_GOAL := help
+
+help: ## Show this help message
+	@echo "$(BLUE)========================================$(NC)"
+	@echo "$(BLUE)  Multi-Environment Deployment$(NC)"
+	@echo "$(BLUE)========================================$(NC)"
+	@echo ""
+	@echo "$(YELLOW)DEVELOPMENT:$(NC)"
+	@echo "  $(GREEN)make build-dev$(NC)        Build DEV images"
+	@echo "  $(GREEN)make deploy-dev$(NC)       Deploy to DEV"
+	@echo "  $(GREEN)make logs-dev$(NC)         View DEV logs"
+	@echo "  $(GREEN)make status-dev$(NC)       Check DEV status"
+	@echo "  $(GREEN)make stop-dev$(NC)         Stop DEV"
+	@echo "  $(GREEN)make clean-dev$(NC)        Clean DEV (delete data!)"
+	@echo ""
+	@echo "$(YELLOW)QA/STAGING:$(NC)"
+	@echo "  $(GREEN)make build-qa$(NC)         Build QA images"
+	@echo "  $(GREEN)make deploy-qa$(NC)        Deploy to QA"
+	@echo "  $(GREEN)make logs-qa$(NC)          View QA logs"
+	@echo "  $(GREEN)make status-qa$(NC)        Check QA status"
+	@echo "  $(GREEN)make stop-qa$(NC)          Stop QA"
+	@echo "  $(GREEN)make clean-qa$(NC)         Clean QA (delete data!)"
+	@echo ""
+	@echo "$(YELLOW)PRODUCTION:$(NC)"
+	@echo "  $(GREEN)make build-prod$(NC)       Build PROD images"
+	@echo "  $(GREEN)make deploy-prod$(NC)      Deploy to PROD"
+	@echo "  $(GREEN)make logs-prod$(NC)        View PROD logs"
+	@echo "  $(GREEN)make status-prod$(NC)      Check PROD status"
+	@echo "  $(GREEN)make stop-prod$(NC)        Stop PROD"
+	@echo ""
+	@echo "$(YELLOW)UTILITIES:$(NC)"
+	@echo "  $(GREEN)make health-check$(NC)     Check all environments health"
+	@echo "  $(GREEN)make resources$(NC)        Show resource usage"
+	@echo "  $(GREEN)make prune$(NC)            Clean unused Docker resources"
+	@echo ""
+
+# ==========================================
+# DEVELOPMENT
+# ==========================================
+
+build-dev: ## Build DEV images
+	@echo "$(BLUE)Building DEV images...$(NC)"
+	$(COMPOSE_DEV) build --pull
+
+deploy-dev: build-dev ## Deploy to DEV (build + up)
+	@echo "$(BLUE)Deploying to DEV...$(NC)"
+	$(COMPOSE_DEV) up -d
+	@echo "$(GREEN)DEV deployed! Waiting for services to start (30-60s)...$(NC)"
+	@sleep 3
+	@$(COMPOSE_DEV) ps
+
+logs-dev: ## View DEV logs (-f for follow)
+	$(COMPOSE_DEV) logs -f
+
+logs-dev-rest-api: ## View DEV rest-api logs
+	$(COMPOSE_DEV) logs -f rest-api
+
+logs-dev-orchestrator: ## View DEV orchestrator logs
+	$(COMPOSE_DEV) logs -f orchestrator
+
+logs-dev-developer: ## View DEV developer-agent logs
+	$(COMPOSE_DEV) logs -f developer-agent
+
+status-dev: ## Check DEV status
+	@echo "$(BLUE)DEV Status:$(NC)"
+	$(COMPOSE_DEV) ps
+
+health-dev: ## Check DEV health
+	@echo "$(BLUE)DEV Health Check:$(NC)"
+	$(COMPOSE_DEV) ps | grep -E "healthy|starting"
+
+stop-dev: ## Stop DEV (without deleting data)
+	@echo "$(YELLOW)Stopping DEV...$(NC)"
+	$(COMPOSE_DEV) stop
+	@echo "$(GREEN)DEV stopped$(NC)"
+
+clean-dev: ## Clean DEV completely (DELETE DATA!)
+	@echo "$(RED)WARNING: This will delete ALL DEV data!$(NC)"
+	@read -p "Continue? [y/N] " -n 1 -r; \
+	echo; \
+	if [[ $$REPLY =~ ^[Yy]$$ ]]; then \
+		$(COMPOSE_DEV) down -v; \
+		echo "$(GREEN)DEV cleaned$(NC)"; \
+	fi
+
+restart-dev: ## Restart DEV
+	@echo "$(BLUE)Restarting DEV...$(NC)"
+	$(COMPOSE_DEV) restart
+	@echo "$(GREEN)DEV restarted$(NC)"
+
+shell-dev-api: ## Open shell in DEV rest-api
+	$(COMPOSE_DEV) exec rest-api bash
+
+# ==========================================
+# QA/STAGING
+# ==========================================
+
+build-qa: ## Build QA images
+	@echo "$(BLUE)Building QA images...$(NC)"
+	$(COMPOSE_QA) build --pull
+
+deploy-qa: build-qa ## Deploy to QA (build + up)
+	@echo "$(BLUE)Deploying to QA...$(NC)"
+	$(COMPOSE_QA) up -d
+	@echo "$(GREEN)QA deployed! Waiting for services to start (60-90s)...$(NC)"
+	@sleep 3
+	@$(COMPOSE_QA) ps
+
+logs-qa: ## View QA logs (-f for follow)
+	$(COMPOSE_QA) logs -f
+
+logs-qa-rest-api: ## View QA rest-api logs
+	$(COMPOSE_QA) logs -f rest-api
+
+logs-qa-orchestrator: ## View QA orchestrator logs
+	$(COMPOSE_QA) logs -f orchestrator
+
+status-qa: ## Check QA status
+	@echo "$(BLUE)QA Status:$(NC)"
+	$(COMPOSE_QA) ps
+
+health-qa: ## Check QA health
+	@echo "$(BLUE)QA Health Check:$(NC)"
+	$(COMPOSE_QA) ps | grep -E "healthy|starting"
+
+stop-qa: ## Stop QA (without deleting data)
+	@echo "$(YELLOW)Stopping QA...$(NC)"
+	$(COMPOSE_QA) stop
+	@echo "$(GREEN)QA stopped$(NC)"
+
+clean-qa: ## Clean QA completely (DELETE DATA!)
+	@echo "$(RED)WARNING: This will delete ALL QA data!$(NC)"
+	@read -p "Continue? [y/N] " -n 1 -r; \
+	echo; \
+	if [[ $$REPLY =~ ^[Yy]$$ ]]; then \
+		$(COMPOSE_QA) down -v; \
+		echo "$(GREEN)QA cleaned$(NC)"; \
+	fi
+
+restart-qa: ## Restart QA
+	@echo "$(BLUE)Restarting QA...$(NC)"
+	$(COMPOSE_QA) restart
+	@echo "$(GREEN)QA restarted$(NC)"
+
+# ==========================================
+# PRODUCTION
+# ==========================================
+
+build-prod: ## Build PROD images
+	@echo "$(BLUE)Building PROD images...$(NC)"
+	$(COMPOSE_PROD) build --pull
+
+deploy-prod: ## Deploy to PROD (build + up) - REQUIRES CONFIRMATION
+	@echo "$(RED)========================================$(NC)"
+	@echo "$(RED)PRODUCTION DEPLOYMENT$(NC)"
+	@echo "$(RED)========================================$(NC)"
+	@echo "$(RED)This will deploy to PRODUCTION!$(NC)"
+	@read -p "Are you SURE? Type 'yes-prod' to confirm: " confirm; \
+	if [ "$$confirm" = "yes-prod" ]; then \
+		$(COMPOSE_PROD) build --pull && \
+		$(COMPOSE_PROD) up -d && \
+		echo "$(GREEN)PRODUCTION deployed! Waiting for services (60-90s)...$(NC)" && \
+		sleep 3 && \
+		$(COMPOSE_PROD) ps; \
+	else \
+		echo "$(YELLOW)Deployment cancelled$(NC)"; \
+	fi
+
+logs-prod: ## View PROD logs (-f for follow)
+	$(COMPOSE_PROD) logs -f
+
+logs-prod-rest-api: ## View PROD rest-api logs
+	$(COMPOSE_PROD) logs -f rest-api
+
+status-prod: ## Check PROD status
+	@echo "$(BLUE)PRODUCTION Status:$(NC)"
+	$(COMPOSE_PROD) ps
+
+health-prod: ## Check PROD health
+	@echo "$(BLUE)PRODUCTION Health Check:$(NC)"
+	$(COMPOSE_PROD) ps | grep -E "healthy|starting"
+
+stop-prod: ## Stop PROD (without deleting data)
+	@echo "$(RED)STOPPING PRODUCTION!$(NC)"
+	@read -p "Continue? [y/N] " -n 1 -r; \
+	echo; \
+	if [[ $$REPLY =~ ^[Yy]$$ ]]; then \
+		$(COMPOSE_PROD) stop; \
+		echo "$(GREEN)PRODUCTION stopped$(NC)"; \
+	fi
+
+# ==========================================
+# UTILITIES
+# ==========================================
+
+ps: ## Show all running containers
+	@echo "$(BLUE)All containers:$(NC)"
+	docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+
+resources: ## Show resource usage
+	@echo "$(BLUE)Resource Usage:$(NC)"
+	docker stats --no-stream
+
+health-check: ## Health check all environments
+	@echo "$(BLUE)DEV Health:$(NC)"
+	@$(COMPOSE_DEV) ps | grep -E "healthy|starting|Exit" || echo "Not running"
+	@echo ""
+	@echo "$(BLUE)QA Health:$(NC)"
+	@$(COMPOSE_QA) ps | grep -E "healthy|starting|Exit" || echo "Not running"
+	@echo ""
+	@echo "$(BLUE)PROD Health:$(NC)"
+	@$(COMPOSE_PROD) ps | grep -E "healthy|starting|Exit" || echo "Not running"
+
+prune: ## Clean unused Docker resources
+	@echo "$(YELLOW)Pruning Docker resources...$(NC)"
+	docker system prune -a --volumes
+	@echo "$(GREEN)Prune complete$(NC)"
+
+validate: ## Validate docker-compose files
+	@echo "$(BLUE)Validating docker-compose files...$(NC)"
+	@echo "Base:"
+	@docker-compose config > /dev/null && echo "$(GREEN)✓ docker-compose.yml$(NC)" || echo "$(RED)✗ docker-compose.yml$(NC)"
+	@echo "DEV:"
+	@$(COMPOSE_DEV) config > /dev/null && echo "$(GREEN)✓ DEV override$(NC)" || echo "$(RED)✗ DEV override$(NC)"
+	@echo "QA:"
+	@$(COMPOSE_QA) config > /dev/null && echo "$(GREEN)✓ QA override$(NC)" || echo "$(RED)✗ QA override$(NC)"
+	@echo "PROD:"
+	@$(COMPOSE_PROD) config > /dev/null && echo "$(GREEN)✓ PROD override$(NC)" || echo "$(RED)✗ PROD override$(NC)"
+
+env-files: ## Check environment files
+	@echo "$(BLUE)Checking .env files:$(NC)"
+	@ls -la .env* 2>/dev/null || echo "No .env files found"
+
+version: ## Show Docker versions
+	@echo "$(BLUE)Docker versions:$(NC)"
+	@docker --version
+	@docker-compose --version
+
+# ==========================================
+# ALIASES FOR CONVENIENCE
+# ==========================================
+
+d: deploy-dev ## Shortcut: deploy-dev
+q: deploy-qa ## Shortcut: deploy-qa
+p: deploy-prod ## Shortcut: deploy-prod
+ld: logs-dev ## Shortcut: logs-dev
+lq: logs-qa ## Shortcut: logs-qa
+lp: logs-prod ## Shortcut: logs-prod
+sd: status-dev ## Shortcut: status-dev
+sq: status-qa ## Shortcut: status-qa
+sp: status-prod ## Shortcut: status-prod

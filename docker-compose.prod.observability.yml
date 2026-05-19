@@ -1,0 +1,168 @@
+# ============================================
+# DOCKER COMPOSE - PRODUCCIÓN (Con Observabilidad Completa)
+# ============================================
+# Configuración para producción con observabilidad completa
+# 
+# USO:
+#   docker-compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.prod.observability.yml up -d
+#
+# CARACTERÍSTICAS:
+#   - Stack completo: Prometheus + Grafana
+#   - 14 métricas esenciales unificadas
+#   - Scrape interval: 15s (alta frecuencia)
+#   - Retención: 15 días
+#   - Recursos completos: 1 CPU / 1GB RAM (Prometheus), 0.5 CPU / 512MB RAM (Grafana)
+
+version: '3.8'
+
+services:
+  # Configuración PROD (heredada de docker-compose.prod.yml)
+  frontend:
+    build:
+      target: runner
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_DEBUG: "false"
+    security_opt:
+      - no-new-privileges:true
+    read_only: false
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=100m
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 512M
+
+  rest-api:
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: production
+      ENABLE_DEBUGPY: "false"
+      LOG_LEVEL: INFO
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          memory: 512M
+
+  developer-agent:
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+        reservations:
+          memory: 1G
+
+  architect-agent:
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 1G
+
+  postgres:
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 4G
+
+  # =================== OBSERVABILIDAD COMPLETA ===================
+  prometheus:
+    image: prom/prometheus:v2.47.2
+    container_name: ia-factory-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - type: bind
+        source: ./config/prometheus
+        target: /etc/prometheus
+        read_only: true
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d' # Retener métricas 15 días
+      - '--web.enable-lifecycle'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+    networks:
+      - ia-factory-network
+    healthcheck:
+      test: [ "CMD", "wget", "--spider", "--quiet", "http://localhost:9090/-/healthy" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:10.2.0
+    container_name: ia-factory-grafana
+    ports:
+      - "3001:3000" # Puerto 3001 en host, 3000 en contenedor (frontend usa 3000)
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./config/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./config/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_ROOT_URL=${GRAFANA_ROOT_URL}
+      - GF_SERVER_SERVE_FROM_SUB_PATH=true
+      - GF_SERVER_PROTOCOL=http
+      - GF_LOG_LEVEL=info
+      - GF_SECURITY_COOKIE_SECURE=false
+      - GF_SECURITY_COOKIE_SAMESITE=lax
+      - GF_SECURITY_COOKIE_HTTPONLY=false
+      - GF_INSTALL_PLUGINS=grafana-worldmap-panel
+    networks:
+      - ia-factory-network
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: [ "CMD", "wget", "--spider", "--quiet", "http://localhost:3000/api/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  grafana-data:
+
+networks:
+  ia-factory-network:
+    external: true
+    name: ai-factory_ia-factory-network

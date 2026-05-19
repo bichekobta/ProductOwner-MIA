@@ -1,0 +1,21 @@
+fastapi==0.110.1
+uvicorn[standard]==0.29.0
+pydantic>=2.7.2,<3
+langgraph==0.2.35
+qdrant-client==1.9.1
+openai==1.40.2
+prometheus-client>=0.21.0
+anyio>=4.5,<5
+mcp>=1.9.2
+pytest==8.3.2
+pytest-benchmark==4.0.0
+langchain-mcp-adapters
+httpx<0.28
+debugpy==1.8.0
+minio==7.2.7
+
+# Auth & Sessions (Fase 7)
+redis==5.0.1
+python-jose[cryptography]==3.3.0
+passlib==1.7.4
+bcrypt==4.1.2

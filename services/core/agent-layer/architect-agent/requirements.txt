@@ -1,0 +1,19 @@
+fastapi==0.110.1
+uvicorn[standard]==0.29.0
+pydantic>=2.7.2,<3
+openai==1.40.2
+sqlalchemy>=2.0.30,<3
+psycopg2-binary>=2.9.9
+minio>=7.2.7,<8
+prometheus-client>=0.21.0
+qdrant-client==1.9.1
+langchain-text-splitters==0.2.4
+langgraph==0.2.35
+httpx<0.28
+debugpy==1.8.0
+
+# Auth & Sessions (Fase 7)
+redis==5.0.1
+python-jose[cryptography]==3.3.0
+passlib==1.7.4
+bcrypt==4.1.2

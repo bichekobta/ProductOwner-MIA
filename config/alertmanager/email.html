@@ -1,0 +1,308 @@
+{{ define "email.html" }}
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #0f0f0f 0%, #1a1a1a 100%);
+            margin: 0;
+            padding: 20px;
+        }
+        .container {
+            max-width: 700px;
+            margin: 0 auto;
+            background-color: #1e1e1e;
+            border-radius: 12px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+            overflow: hidden;
+            border: 1px solid #333333;
+        }
+        .header {
+            padding: 30px 20px;
+            color: white;
+            text-align: center;
+            position: relative;
+            overflow: hidden;
+        }
+        .header::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: linear-gradient(90deg, #FFD700, #FFC107, #FF9800);
+        }
+        .header.critical {
+            background: linear-gradient(135deg, #d32f2f 0%, #b71c1c 100%);
+        }
+        .header.warning {
+            background: linear-gradient(135deg, #f57c00 0%, #e65100 100%);
+        }
+        .header.info {
+            background: linear-gradient(135deg, #FFD700 0%, #FFC107 100%);
+        }
+        .header h1 {
+            margin: 0;
+            font-size: 28px;
+            font-weight: bold;
+        }
+        .header p {
+            margin: 10px 0 0 0;
+            font-size: 14px;
+            opacity: 0.95;
+        }
+        .content {
+            padding: 25px;
+            color: #e0e0e0;
+        }
+        .alert-group {
+            margin-bottom: 25px;
+            padding: 15px;
+            background-color: #252525;
+            border-radius: 8px;
+            border-left: 4px solid #FFD700;
+        }
+        .alert-group h2 {
+            margin: 0 0 15px 0;
+            color: #FFD700;
+            font-size: 18px;
+        }
+        .alert-item {
+            border-left: 5px solid;
+            padding: 15px;
+            margin-bottom: 12px;
+            background-color: #2a2a2a;
+            border-radius: 6px;
+        }
+        .alert-item.critical {
+            border-color: #ff4444;
+            background-color: #2a1515;
+        }
+        .alert-item.warning {
+            border-color: #FFB84D;
+            background-color: #2a2015;
+        }
+        .alert-item.info {
+            border-color: #FFD700;
+            background-color: #2a2415;
+        }
+        .alert-title {
+            font-size: 16px;
+            font-weight: bold;
+            margin: 0 0 10px 0;
+            color: #ffffff;
+        }
+        .alert-details {
+            font-size: 13px;
+            color: #b0b0b0;
+            margin: 8px 0;
+            line-height: 1.5;
+        }
+        .alert-details strong {
+            color: #FFD700;
+        }
+        .label {
+            display: inline-block;
+            background: linear-gradient(135deg, #FFD700 0%, #FFC107 100%);
+            color: #000000;
+            padding: 4px 12px;
+            border-radius: 4px;
+            font-size: 11px;
+            margin: 2px 2px 2px 0;
+            font-weight: bold;
+        }
+        .label.status {
+            float: right;
+        }
+        .footer {
+            background-color: #1a1a1a;
+            padding: 20px;
+            text-align: center;
+            font-size: 12px;
+            color: #808080;
+            border-top: 1px solid #333333;
+        }
+        .button-group {
+            margin-top: 20px;
+            text-align: center;
+        }
+        .button {
+            display: inline-block;
+            padding: 12px 24px;
+            margin: 0 8px;
+            background: linear-gradient(135deg, #FFD700 0%, #FFC107 100%);
+            color: #000000;
+            text-decoration: none;
+            border-radius: 6px;
+            font-weight: bold;
+            font-size: 13px;
+            transition: transform 0.2s;
+        }
+        .button:hover {
+            transform: translateY(-2px);
+        }
+        .button.secondary {
+            background: linear-gradient(135deg, #404040 0%, #303030 100%);
+            color: #FFD700;
+            border: 1px solid #FFD700;
+        }
+        .resolved {
+            color: #4CAF50;
+            font-weight: bold;
+        }
+        .firing {
+            color: #ff4444;
+            font-weight: bold;
+        }
+        .divider {
+            height: 1px;
+            background-color: #333333;
+            margin: 15px 0;
+        }
+        .expression-box {
+            font-family: 'Courier New', monospace;
+            background-color: #1a1a1a;
+            color: #FFD700;
+            padding: 12px;
+            border-radius: 4px;
+            margin-top: 10px;
+            border-left: 3px solid #FFD700;
+            font-size: 12px;
+            word-break: break-all;
+            overflow-x: auto;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <!-- HEADER -->
+    <div class="header {{ .GroupLabels.severity }}">
+        <h1>
+            {{ if eq .Status "firing" }}
+                🚨 ALERTA CRÍTICA
+            {{ else }}
+                ✅ ALERTA RESUELTA
+            {{ end }}
+        </h1>
+        <p>
+            Severidad: <strong>{{ .GroupLabels.severity | toUpper }}</strong>
+        </p>
+    </div>
+
+    <!-- CONTENIDO -->
+    <div class="content">
+        <!-- RESUMEN DE GRUPO -->
+        <div class="alert-group">
+            <h2>📊 Información de Alerta</h2>
+            
+            <div style="margin-bottom: 10px;">
+                {{ if .GroupLabels.alertname }}
+                    <span class="label">
+                        🔔 {{ .GroupLabels.alertname }}
+                    </span>
+                {{ end }}
+                
+                {{ if .GroupLabels.component }}
+                    <span class="label">
+                        ⚙️ {{ .GroupLabels.component }}
+                    </span>
+                {{ end }}
+            </div>
+            
+            <div class="alert-details">
+                <strong>Total de Alertas:</strong> {{ len .Alerts }}
+            </div>
+        </div>
+
+        <!-- ALERTAS DETALLADAS -->
+        {{ if .Alerts }}
+            {{ range .Alerts }}
+                <div class="alert-item {{ .Labels.severity }}">
+                    <div class="alert-title">
+                        {{ .Labels.alertname }}
+                        <span class="label status">
+                            {{ if eq .Status "firing" }}
+                                <span class="firing">⚡ ACTIVA</span>
+                            {{ else }}
+                                <span class="resolved">✓ RESUELTA</span>
+                            {{ end }}
+                        </span>
+                    </div>
+                    
+                    {{ if .Annotations.summary }}
+                        <div class="alert-details">
+                            <strong>📝 Resumen:</strong><br/>
+                            {{ .Annotations.summary }}
+                        </div>
+                    {{ end }}
+                    
+                    {{ if .Annotations.description }}
+                        <div class="alert-details">
+                            <strong>📋 Descripción:</strong><br/>
+                            {{ .Annotations.description }}
+                        </div>
+                    {{ end }}
+                    
+                    {{ if .Annotations.impact }}
+                        <div class="alert-details">
+                            <strong>⚠️ Impacto:</strong><br/>
+                            {{ .Annotations.impact }}
+                        </div>
+                    {{ end }}
+                    
+                    <div class="divider"></div>
+                    
+                    {{ if .Labels.instance }}
+                        <div class="alert-details">
+                            <strong>🖥️ Instancia:</strong> {{ .Labels.instance }}
+                        </div>
+                    {{ end }}
+                    
+                    {{ if .Labels.job }}
+                        <div class="alert-details">
+                            <strong>🔧 Servicio:</strong> {{ .Labels.job }}
+                        </div>
+                    {{ end }}
+                    
+                    {{ if .Labels.container_label_com_docker_compose_service }}
+                        <div class="alert-details">
+                            <strong>🐳 Contenedor:</strong> {{ .Labels.container_label_com_docker_compose_service }}
+                        </div>
+                    {{ end }}
+                    
+                    {{ if .Labels.name }}
+                        <div class="alert-details">
+                            <strong>📌 Nombre:</strong> {{ .Labels.name }}
+                        </div>
+                    {{ end }}
+                </div>
+            {{ end }}
+        {{ end }}
+
+        <!-- ACCIONES -->
+        <div class="button-group">
+            <a href="https://aifactory.api-ux.com/grafana/alerting/list" class="button">
+                📊 Prometheus Alerts
+            </a>
+            <a href="https://aifactory.api-ux.com/grafana/dashboards" class="button secondary">
+                📈 Grafana Dashboards
+            </a>
+        </div>
+    </div>
+
+    <!-- FOOTER -->
+    <div class="footer">
+        <p style="margin: 0;">
+            <strong>AI Factory Monitoring System</strong><br/>
+            Alertas automáticas - No responder este email<br/>
+            <span style="color: #606060;">© 2025 API-UX - Sistema Inteligente de Monitoreo</span>
+        </p>
+    </div>
+</div>
+</body>
+</html>
+{{ end }}
+

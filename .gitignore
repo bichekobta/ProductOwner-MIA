@@ -1,0 +1,161 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+.next/
+.nuxt/
+dist/
+build/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# IDE/Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Runtime data
+pids/
+*.pid
+*.seed
+*.pid.lock
+
+# Optional npm cache directory
+.npm
+
+# Optional eslint cache
+.eslintcache
+
+# Coverage directory used by tools like istanbul
+coverage/
+*.lcov
+
+# nyc test coverage
+.nyc_output
+
+# Temporary folders
+tmp/
+temp/
+
+# Python
+*.pyc
+**/__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+.python-version
+.artifacts/
+venv/
+env/
+*.venv
+
+# Temporary debugging files
+debug-*.js
+debug-*.png
+debug-*.json
+test-fixes.sh
+validate-*.sh
+VALIDATION_*.sh
+
+# Analysis and diagnostic markdown files (debugging artifacts)
+ANALISIS_*.md
+BUG_*.md
+FIX_*.md
+VALIDATION_*.md
+DIAGNOSTIC*.md
+SOLUTION_*.md
+RESUMEN_*.md
+REPORTE_*.md
+CRITICAL_*.md
+ERRORES_*.md
+ESTADO_*.md
+PLAN_*.md
+POST_*.md
+PROBLEMAS_*.md
+PROGRESS_*.md
+REBUILD_*.md
+REMAINING_*.md
+INSTRUCCIONES_*.md
+LIMPIEZA_*.md
+NEXT_STEPS.md
+FRONTEND_*.md
+DIAGRAMA_*.md
+BUGS_FIXED_SUMMARY.md
+
+# Backup files
+*.backup
+*.backup-*
+*-backup-*
+backup-*.tar.gz
+git-status-before-*.txt
+
+# Test results and coverage
+test-results/
+.pytest_cache/
+htmlcov/
+.coverage
+.coverage.*
+*.cover
+.hypothesis/
+
+# Build logs
+build.log
+*.log
+
+# MinIO data (local development)
+minio-data/
+.minio/
+
+# Docker volumes data
+volumes/
+
+# Backups
+backups/
+backup-*/
+*_backup_*.yml
+kong_config_pre_switch_*.yml
+
+# Ignore entire workspace folder and all its contents
+backups/kong_config_pre_switch_*.yml
+
+# Cursor and Claude files
+.cursor/*
+.cursor/rules/*
+.claude/
+
+.backups/*
+backups/*
+
+logs/*
+
+# Benchmark results - Keep baseline, ignore temporary results
+benchmark-results/benchmark-*.json
+benchmark-results/report-*.html
+benchmark-results/resources-*.csv
+benchmark-results/*.log
+# BUT keep the baseline (it's committed):
+!benchmark-results/baseline.json

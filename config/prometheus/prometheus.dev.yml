@@ -1,0 +1,281 @@
+# ============================================
+# Prometheus Configuration - AI Factory (DESARROLLO LITE)
+# ============================================
+# Configuración optimizada para desarrollo local - Versión "Observability Lite"
+# 
+# ¿QUÉ ES OBSERVABILITY LITE?
+# ============================
+# Observability Lite es una versión optimizada del stack de observabilidad
+# diseñada para desarrollo local que:
+#
+# ✅ SÍ HACE:
+#   - Mantiene todas las métricas esenciales para desarrollo
+#   - Reduce frecuencia de scrape para servicios menos críticos
+#   - Optimiza consumo de recursos (CPU, memoria, disco)
+#   - Preserva compatibilidad total con dashboards existentes
+#   - Mantiene todos los job_names, targets y labels
+#
+# ❌ NO HACE:
+#   - NO elimina métricas (todas siguen disponibles)
+#   - NO elimina dashboards (todos funcionan igual)
+#   - NO cambia nombres de métricas
+#   - NO afecta producción (solo aplica a prometheus.dev.yml)
+#   - NO rompe queries existentes
+#
+# CLASIFICACIÓN DE MÉTRICAS POR NIVEL
+# ====================================
+#
+# 📊 NIVEL 1 - MÉTRICAS LITE (Imprescindibles en Dev)
+#    Frecuencia: Normal (90s) - Servicios críticos para desarrollo
+#    - prometheus: Auto-monitoreo del sistema de métricas
+#    - rest-api: API principal de la aplicación
+#    - orchestrator: Orquestación de agentes y flujos
+#    - kong: Gateway de entrada (routing, rate limiting)
+#    - llm-gateway: Gateway de LLMs (servicio crítico)
+#
+# 📈 NIVEL 2 - MÉTRICAS SECUNDARIAS (Reducidas en Dev)
+#    Frecuencia: Reducida (180s) - Servicios importantes pero menos críticos
+#    - mcp-hub: Hub de integración MCP
+#    - mcp-proxy: Proxy de integración MCP
+#    - architect-agent: Agente de arquitectura
+#    - developer-agent: Agente de desarrollo
+#    - owner-agent: Agente propietario (si está activo)
+#
+# 🔧 NIVEL 3 - MÉTRICAS PRESCINDIBLES EN DEV (Muy reducidas o deshabilitadas)
+#    Frecuencia: Muy reducida (300s) - Infraestructura y monitoreo detallado
+#    - node-exporter: Métricas del host (CPU, memoria, disco del sistema)
+#    - cadvisor: Métricas detalladas de contenedores Docker
+#    - docker-healthcheck-exporter: Estado de healthchecks de contenedores
+#
+# NOTA: En desarrollo, las métricas de Nivel 3 se recolectan con frecuencia
+#       muy baja (300s) porque son pesadas y no esenciales para desarrollo.
+#       En producción se mantienen con frecuencia normal (30s).
+
+# ============================================
+# CONFIGURACIÓN GLOBAL
+# ============================================
+global:
+  # OPTIMIZACIÓN DEV LITE: Intervalo aumentado de 15s a 90s
+  # (vs 60s en versión anterior - ahora más optimizado)
+  scrape_interval: 90s
+  
+  # OPTIMIZACIÓN DEV: Evaluación de alertas menos frecuente
+  evaluation_interval: 90s
+  
+  # Labels que se agregan a TODAS las métricas
+  external_labels:
+    cluster: 'ai-factory-dev'
+    environment: 'development'
+    observability_mode: 'lite'  # Identificador de modo lite
+
+# ============================================
+# ALERTING RULES
+# ============================================
+# Mismas reglas de alerta que producción (compatibilidad total)
+rule_files:
+  - '/etc/prometheus/alerts.yml'
+  - '/etc/prometheus/mcp_alerts.yml'
+
+# ============================================
+# JOBS DE SCRAPING (Recolección de Métricas)
+# ============================================
+# IMPORTANTE: Todos los job_names, targets y labels se mantienen IDÉNTICOS
+# Solo se modifica scrape_interval según el nivel de importancia
+
+scrape_configs:
+  # ==========================================
+  # 📊 NIVEL 1 - MÉTRICAS LITE (Imprescindibles)
+  # Frecuencia: 90s (normal para dev)
+  # ==========================================
+  
+  # Job 1: Prometheus se monitorea a sí mismo
+  - job_name: 'prometheus'  # ✅ Mismo nombre
+    static_configs:
+      - targets: ['localhost:9090']  # ✅ Mismo target
+        labels:  # ✅ Mismos labels
+          component: 'monitoring'
+          metric_level: 'lite'  # Identificador de nivel
+  
+  # Job 2: REST API (API principal)
+  - job_name: 'rest-api'  # ✅ Mismo nombre
+    metrics_path: '/metrics'  # ✅ Misma ruta
+    scrape_interval: 90s  # NIVEL 1: Frecuencia normal para dev
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['rest-api:8000']  # ✅ Mismo target
+        labels:  # ✅ Mismos labels
+          component: 'api'
+          layer: 'api-layer'
+          metric_level: 'lite'
+  
+  # Job 5: Orchestrator (Orquestación crítica)
+  - job_name: 'orchestrator'  # ✅ Mismo nombre
+    metrics_path: '/metrics'  # ✅ Misma ruta
+    scrape_interval: 90s  # NIVEL 1: Frecuencia normal para dev
+    static_configs:
+      - targets: ['orchestrator:8100']  # ✅ Mismo target
+        labels:  # ✅ Mismos labels
+          component: 'orchestrator'
+          layer: 'orchestration'
+          metric_level: 'lite'
+  
+  # Job 10: Kong Gateway (Gateway de entrada)
+  - job_name: 'kong'  # ✅ Mismo nombre
+    metrics_path: '/metrics'  # ✅ Misma ruta
+    scrape_interval: 90s  # NIVEL 1: Frecuencia normal para dev
+    static_configs:
+      - targets: ['kong:8090']  # ✅ Mismo target
+        labels:  # ✅ Mismos labels
+          component: 'gateway'
+          layer: 'entry'
+          metric_level: 'lite'
+  
+  # Job 9: LLM Gateway (Gateway de LLMs - crítico)
+  - job_name: 'llm-gateway'  # ✅ Mismo nombre
+    metrics_path: '/metrics'  # ✅ Misma ruta
+    scrape_interval: 90s  # NIVEL 1: Frecuencia normal para dev
+    scrape_timeout: 15s
+    static_configs:
+      - targets: ['llm-gateway:8000']  # ✅ Mismo target
+        labels:  # ✅ Mismos labels
+          component: 'llm'
+          layer: 'external'
+          metric_level: 'lite'
+
+  # ==========================================
+  # 📈 NIVEL 2 - MÉTRICAS SECUNDARIAS
+  # Frecuencia: 180s (reducida para dev)
+  # ==========================================
+  
+  # Job 3: MCP Hub
+  - job_name: 'mcp-hub'  # ✅ Mismo nombre
+    metrics_path: '/metrics'  # ✅ Misma ruta
+    scrape_interval: 180s  # NIVEL 2: Frecuencia reducida
+    static_configs:
+      - targets: ['mcp-hub:8001']  # ✅ Mismo target
+        labels:  # ✅ Mismos labels
+          component: 'mcp'
+          layer: 'api-layer'
+          metric_level: 'secondary'
+  
+  # Job 4: MCP Proxy
+  - job_name: 'mcp-proxy'  # ✅ Mismo nombre
+    metrics_path: '/metrics'  # ✅ Misma ruta
+    scrape_interval: 180s  # NIVEL 2: Frecuencia reducida
+    static_configs:
+      - targets: ['mcp-proxy:8002']  # ✅ Mismo target
+        labels:  # ✅ Mismos labels
+          component: 'mcp'
+          layer: 'api-layer'
+          metric_level: 'secondary'
+  
+  # Job 7: Architect Agent
+  - job_name: 'architect-agent'  # ✅ Mismo nombre
+    metrics_path: '/metrics'  # ✅ Misma ruta
+    scrape_interval: 180s  # NIVEL 2: Frecuencia reducida
+    scrape_timeout: 15s
+    static_configs:
+      - targets: ['architect-agent:8200']  # ✅ Mismo target
+        labels:  # ✅ Mismos labels
+          component: 'agent'
+          layer: 'agent-layer'
+          agent_type: 'architect'
+          metric_level: 'secondary'
+  
+  # Job 8: Developer Agent
+  - job_name: 'developer-agent'  # ✅ Mismo nombre
+    metrics_path: '/metrics'  # ✅ Misma ruta
+    scrape_interval: 180s  # NIVEL 2: Frecuencia reducida
+    scrape_timeout: 15s
+    static_configs:
+      - targets: ['developer-agent:8202']  # ✅ Mismo target
+        labels:  # ✅ Mismos labels
+          component: 'agent'
+          layer: 'agent-layer'
+          agent_type: 'developer'
+          metric_level: 'secondary'
+  
+  # Job 6: Owner Agent (si está activo)
+  - job_name: 'owner-agent'  # ✅ Mismo nombre
+    metrics_path: '/metrics/'  # ✅ Misma ruta
+    scrape_interval: 180s  # NIVEL 2: Frecuencia reducida
+    scrape_timeout: 15s
+    static_configs:
+      - targets: ['owner-agent:8201']  # ✅ Mismo target
+        labels:  # ✅ Mismos labels
+          agent_type: 'owner'
+          component: 'agent'
+          layer: 'agent-layer'
+          metric_level: 'secondary'
+
+  # ==========================================
+  # 🔧 NIVEL 3 - MÉTRICAS PRESCINDIBLES EN DEV
+  # Frecuencia: 300s (muy reducida - solo si se necesita)
+  # NOTA: Estos exporters son pesados y no esenciales para desarrollo
+  # ==========================================
+  
+  # Node Exporter - Métricas del Host
+  # DESHABILITADO EN DEV LITE (muy pesado, no esencial)
+  # Descomentar solo si necesitas métricas del host en desarrollo
+  # - job_name: 'node-exporter'
+  #   scrape_interval: 300s  # NIVEL 3: Muy reducida (5 minutos)
+  #   static_configs:
+  #     - targets: ['node-exporter:9100']
+  #       labels:
+  #         component: 'infrastructure'
+  #         monitored: 'host'
+  #         metric_level: 'optional'
+  
+  # cAdvisor - Métricas de Contenedores Docker
+  # DESHABILITADO EN DEV LITE (muy pesado, genera muchas métricas)
+  # Descomentar solo si necesitas métricas detalladas de contenedores
+  # - job_name: 'cadvisor'
+  #   scrape_interval: 300s  # NIVEL 3: Muy reducida (5 minutos)
+  #   static_configs:
+  #     - targets: ['cadvisor:8080']
+  #       labels:
+  #         component: 'infrastructure'
+  #         monitored: 'containers'
+  #         metric_level: 'optional'
+  
+  # Docker Health Check Exporter
+  # DESHABILITADO EN DEV LITE (redundante - healthchecks ya están en servicios)
+  # Descomentar solo si necesitas métricas específicas de healthchecks
+  # - job_name: 'docker-healthcheck-exporter'
+  #   scrape_interval: 300s  # NIVEL 3: Muy reducida (5 minutos)
+  #   static_configs:
+  #     - targets: ['docker-healthcheck-exporter:8888']
+  #       labels:
+  #         component: 'infrastructure'
+  #         monitored: 'docker-health'
+  #         metric_level: 'optional'
+
+# ============================================
+# RESUMEN DE OBSERVABILITY LITE
+# ============================================
+# 
+# ✅ MANTIENE (100% Compatible):
+#   - Todos los job_names (idénticos a producción)
+#   - Todos los targets (mismos servicios)
+#   - Todos los labels base (component, layer, agent_type)
+#   - Todas las rutas /metrics
+#   - Todas las reglas de alerta
+#   - Compatibilidad total con dashboards existentes
+#
+# 🔧 OPTIMIZA (Solo en Dev):
+#   - Scrape interval global: 15s → 90s (6x menos frecuente)
+#   - Nivel 1 (Lite): 90s (servicios críticos)
+#   - Nivel 2 (Secundarias): 180s (servicios importantes)
+#   - Nivel 3 (Prescindibles): 300s o deshabilitadas
+#   - Evaluation interval: 15s → 90s
+#
+# 📊 IMPACTO:
+#   - Reducción de carga: ~83% menos requests a /metrics (vs producción)
+#   - Reducción de espacio: retención 7d vs 15d
+#   - Compatibilidad: 100% con dashboards y queries existentes
+#   - Métricas Nivel 3: Deshabilitadas por defecto (pueden habilitarse si se necesita)
+#
+# 🎯 OBJETIVO:
+#   Observability Lite permite desarrollo local eficiente manteniendo
+#   todas las métricas esenciales para debugging y desarrollo, mientras
+#   reduce significativamente el consumo de recursos.

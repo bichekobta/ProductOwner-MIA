@@ -1,0 +1,28 @@
+{
+  "name": "ai-factory",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI Factory - Monorepo for AI services and applications",
+  "scripts": {
+    "dev:frontend": "pnpm --filter ai-factory-front dev",
+    "build:frontend": "pnpm --filter ai-factory-front build",
+    "start:frontend": "pnpm --filter ai-factory-front start",
+    "lint:frontend": "pnpm --filter ai-factory-front lint",
+    "install:all": "pnpm install",
+    "clean": "pnpm store prune && rm -rf node_modules services/frontend/*/node_modules",
+    "dev:all": "pnpm --filter './services/frontend/*' dev",
+    "build:all": "pnpm --filter './services/frontend/*' build",
+    "lint:all": "pnpm --filter './services/frontend/*' lint"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "pnpm": ">=8.0.0"
+  },
+  "packageManager": "pnpm@10.17.1",
+  "devDependencies": {
+    "shadcn": "^3.3.1"
+  },
+  "dependencies": {
+    "mermaid": "^11.12.0"
+  }
+}

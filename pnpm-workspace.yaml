@@ -1,0 +1,9 @@
+packages:
+  # Frontend services
+  - 'services/frontend'
+
+  # Future: Backend Node.js services (if any)
+  # - 'services/backend/*'
+
+  # Future: Shared libraries
+  # - 'libs/*'

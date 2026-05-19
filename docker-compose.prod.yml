@@ -1,0 +1,59 @@
+services:
+  frontend:
+    build:
+      target: runner # Target optimizado producción
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_DEBUG: "false"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 512M
+
+  rest-api:
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: production
+      ENABLE_DEBUGPY: "false"
+      LOG_LEVEL: INFO
+    # NO expone puertos al host (todo vía red interna o gateway)
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          memory: 512M
+
+  # Agentes con límites estrictos
+  developer-agent:
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0' # Necesita más potencia
+          memory: 2G
+        reservations:
+          memory: 1G
+
+  architect-agent:
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 1G
+
+  postgres:
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 4G
+    # Sin puertos expuestos (seguridad)

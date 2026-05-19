@@ -1,0 +1,118 @@
+# ============================================
+# DOCKER COMPOSE - DESARROLLO (Con Observabilidad Lite)
+# ============================================
+# Configuración para desarrollo local con observabilidad mínima
+# 
+# USO:
+#   docker-compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.dev.observability.yml up -d
+#
+# CARACTERÍSTICAS:
+#   - Stack mínimo: Solo Prometheus (1 contenedor)
+#   - Solo métricas esenciales (14 métricas unificadas)
+#   - Scrape interval: 120s (optimizado para DEV)
+#   - Retención: 3 días
+#   - Recursos mínimos: 0.25 CPU / 256MB RAM
+
+version: '3.8'
+
+services:
+  # Configuración DEV (heredada de docker-compose.dev.yml)
+  frontend:
+    build:
+      target: dev
+    ports:
+      - "3000:3000"
+      - "9229:9229" # 🐛 Debug
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_DEBUG: "true"
+    volumes:
+      - ./services/frontend/src:/app/services/frontend/src
+      - ./services/frontend/public:/app/services/frontend/public
+      - /app/.next
+    restart: "no"
+
+  rest-api:
+    ports:
+      - "8000:8000"
+      - "5684:5684" # DebugPy
+    environment:
+      ENVIRONMENT: development
+      ENABLE_DEBUGPY: "true"
+      LOG_LEVEL: DEBUG
+    volumes:
+      - ./services/core/api-layer/rest-api:/app/app:ro
+
+  developer-agent:
+    ports:
+      - "8202:8202"
+      - "5683:5683" # DebugPy
+    environment:
+      ENABLE_DEBUGPY: "true"
+      WORKSPACE_DIR: /workspace
+    volumes:
+      - ./workspace:/workspace
+      - ./services/core/agent-layer/developer-agent/app:/app/app:ro
+
+  postgres:
+    ports:
+      - "5432:5432"
+
+  qdrant:
+    ports:
+      - "6333:6333"
+
+  orchestrator:
+    ports: ["8100:8100", "5678:5678"]
+    environment: { ENABLE_DEBUGPY: "true" }
+
+  architect-agent:
+    ports: ["8200:8200", "5682:5682"]
+    environment: { ENABLE_DEBUGPY: "true" }
+
+  # =================== OBSERVABILIDAD LITE ===================
+  prometheus:
+    image: prom/prometheus:v2.47.2
+    container_name: ia-factory-prometheus-lite
+    ports:
+      - "9090:9090"
+    volumes:
+      - type: bind
+        source: ./config/prometheus
+        target: /etc/prometheus
+        read_only: true
+      - prometheus-data-lite:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.lite.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=3d' # Retención mínima: 3 días
+      - '--web.enable-lifecycle'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+      - '--storage.tsdb.max-block-duration=2h'
+      - '--storage.tsdb.min-block-duration=2h'
+    networks:
+      - ia-factory-network
+    healthcheck:
+      test: [ "CMD", "wget", "--spider", "--quiet", "http://localhost:9090/-/healthy" ]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+    restart: unless-stopped
+
+volumes:
+  prometheus-data-lite:
+
+networks:
+  ia-factory-network:
+    external: true
+    name: ai-factory_ia-factory-network

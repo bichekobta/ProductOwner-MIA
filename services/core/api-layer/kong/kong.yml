@@ -1,0 +1,514 @@
+# ============================================
+# Kong Gateway Configuration - AI Factory
+# ============================================
+# Kong actúa como "puerta de entrada" centralizando auth, rate limiting, etc.
+# Usa modo declarativo (sin base de datos) para simplificar
+
+_format_version: "3.0"
+_transform: true
+
+# ============================================
+# SERVICIOS (Backend APIs)
+# ============================================
+# Cada "service" representa un backend al que Kong puede rutear
+
+services:
+  # ==========================================
+  # Service 1: REST API
+  # ==========================================
+  - name: rest-api
+    # URL completa del backend (nombre de servicio Docker)
+    url: http://rest-api:8000
+    
+    # Configuración de reintentos
+    retries: 3
+    
+    # Timeouts (en milisegundos)
+    connect_timeout: 5000   # 5 segundos para conectar
+    write_timeout: 60000    # 60 segundos para escribir
+    read_timeout: 60000     # 60 segundos para leer
+    
+    # ==========================================
+    # ROUTES (Rutas de acceso)
+    # ==========================================
+    routes:
+      - name: rest-api-route
+        # Paths que matchean con este servicio
+        paths:
+          - /api/v1
+        
+        # No quitar el path del request al backend
+        strip_path: false
+        
+        # No preservar el host header del cliente
+        preserve_host: false
+      
+      # Ruta adicional para /v1 (compatibilidad con frontend)
+      # Excluir /v1/orchestrator para que no capture antes que la ruta específica
+      - name: rest-api-v1-route
+        paths:
+          - /v1
+        strip_path: false
+        preserve_host: false
+        regex_priority: 0  # Baja prioridad para que /v1/orchestrator tenga precedencia
+      
+      # Ruta para health check global
+      - name: rest-api-healthz
+        paths:
+          - /healthz
+        strip_path: false
+        preserve_host: false
+    
+    # ==========================================
+    # PLUGINS para este servicio
+    # ==========================================
+    plugins:
+      # Plugin 1: CORS
+      # Permite peticiones desde el frontend (localhost y dominio de producción)
+      - name: cors
+        config:
+          origins:
+            - http://localhost:3000
+            - https://aifactory.api-ux.com
+            - http://localhost:8000
+          methods:
+            - GET
+            - POST
+            - PUT
+            - DELETE
+            - PATCH
+            - OPTIONS
+          headers:
+            - Accept
+            - Accept-Language
+            - Content-Language
+            - Content-Type
+            - Authorization
+            - X-Correlation-ID
+          exposed_headers:
+            - X-Correlation-ID
+            - X-RateLimit-Limit-Minute
+            - X-RateLimit-Remaining-Minute
+          credentials: true
+          max_age: 3600
+      
+      # Plugin 2: Correlation ID
+      # Agrega un ID único a cada request para tracing
+      - name: correlation-id
+        config:
+          header_name: X-Correlation-ID
+          generator: uuid
+          echo_downstream: true
+      
+      # Plugin 3: Prometheus
+      # Exporta métricas para Prometheus
+      - name: prometheus
+        config:
+          per_consumer: false
+      
+      # Plugin 4: Request Transformer
+      # Agrega headers personalizados
+      - name: request-transformer
+        config:
+          add:
+            headers:
+              - X-Kong-Request-ID:$(headers['X-Correlation-ID'])
+
+  # ==========================================
+  # Service 2: MCP Hub
+  # ==========================================
+  - name: mcp-hub
+    url: http://mcp-hub:8001
+    retries: 3
+    connect_timeout: 5000
+    write_timeout: 60000
+    read_timeout: 60000
+    
+    routes:
+      - name: mcp-hub-route
+        paths:
+          - /mcp
+        strip_path: false
+    
+    plugins:
+      - name: correlation-id
+        config:
+          header_name: X-Correlation-ID
+          generator: uuid
+          echo_downstream: true
+      - name: prometheus
+
+  # ==========================================
+  # Service 2.1: MCP Proxy (GitHub MCP Bridge)
+  # ==========================================
+  - name: mcp-proxy
+    url: http://mcp-proxy:8002
+    # Solo 2 reintentos para GitHub (evitar duplicar llamadas a GitHub API)
+    retries: 2
+    
+    # Timeouts más largos para operaciones GitHub pesadas
+    connect_timeout: 10000   # 10 segundos para conectar
+    write_timeout: 120000    # 2 minutos para escribir (búsquedas GitHub)
+    read_timeout: 120000     # 2 minutos para leer (respuestas grandes)
+    
+    routes:
+      - name: mcp-proxy-route
+        paths:
+          - /mcp-proxy
+        strip_path: true  # Quita /mcp-proxy antes de enviar al backend
+        preserve_host: false
+    
+    plugins:
+      # Correlation ID para tracing end-to-end
+      - name: correlation-id
+        config:
+          header_name: X-Correlation-ID
+          generator: uuid
+          echo_downstream: true
+      
+      # Métricas Prometheus
+      - name: prometheus
+        config:
+          per_consumer: false
+      
+      # Rate limiting específico (más restrictivo por GitHub API limits)
+      - name: rate-limiting
+        config:
+          minute: 100        # 100 requests por minuto (GitHub API limits)
+          hour: 5000         # 5000 requests por hora
+          policy: local
+          fault_tolerant: true
+          hide_client_headers: false
+          limit_by: ip
+
+  # ==========================================
+  # Service 3: Orchestrator
+  # ==========================================
+  - name: orchestrator
+    url: http://orchestrator:8100
+    retries: 3
+    connect_timeout: 5000
+    write_timeout: 180000    # 180s (3 min) para operaciones largas (PMO puede tardar con múltiples LLM calls)
+    read_timeout: 180000     # 180s (3 min) - debe ser mayor que timeout del orchestrator (90s) + margen
+    
+    routes:
+      - name: orchestrator-route
+        paths:
+          - /v1/orchestrator
+        strip_path: false  # No quitar el path, el router necesita /v1/orchestrator/message/upload
+        regex_priority: 20  # Mayor prioridad que /v1 (que tiene 0) para evitar conflictos
+      - name: orchestrator-sessions-route
+        paths:
+          - /v1/sessions
+        strip_path: false  # Orchestrator necesita el path completo para /v1/sessions
+        regex_priority: 20  # Misma prioridad que orchestrator-route
+      - name: orchestrator-legacy-route
+        paths:
+          - /orchestrator
+        strip_path: false  # No quitar el path
+        regex_priority: 0
+    
+    plugins:
+      - name: correlation-id
+        config:
+          header_name: X-Correlation-ID
+          generator: uuid
+          echo_downstream: true
+      - name: prometheus
+
+  # ==========================================
+  # Service 4: Owner Agent (Fase 7)
+  # ==========================================
+  - name: owner-agent
+    url: http://owner-agent:8201
+    retries: 3
+    connect_timeout: 5000
+    write_timeout: 60000
+    read_timeout: 60000
+    
+    routes:
+      - name: owner-agent-route
+        paths:
+          - /v1/conversation
+        strip_path: false
+    
+    plugins:
+      - name: correlation-id
+        config:
+          header_name: X-Correlation-ID
+          generator: uuid
+          echo_downstream: true
+      - name: prometheus
+
+  # ==========================================
+  # Service 5: Developer Agent (Fase 7.2)
+  # ==========================================
+  - name: developer-agent
+    url: http://developer-agent:8202
+    retries: 3
+    connect_timeout: 5000
+    write_timeout: 120000  # 2 min para operaciones complejas
+    read_timeout: 120000
+    
+    routes:
+      - name: developer-agent-route
+        paths:
+          - /developer
+        strip_path: true
+    
+    plugins:
+      - name: correlation-id
+        config:
+          header_name: X-Correlation-ID
+          generator: uuid
+          echo_downstream: true
+      - name: prometheus
+
+  # ==========================================
+  # Service 6: Architect Agent (Fase 7.2)
+  # ==========================================
+  - name: architect-agent
+    url: http://architect-agent:8200
+    retries: 3
+    connect_timeout: 5000
+    write_timeout: 60000
+    read_timeout: 60000
+    
+    routes:
+      - name: architect-agent-route
+        paths:
+          - /architect
+        strip_path: true
+    
+    plugins:
+      - name: correlation-id
+        config:
+          header_name: X-Correlation-ID
+          generator: uuid
+          echo_downstream: true
+      - name: prometheus
+
+  # ==========================================
+  # Service 7: Grafana (Monitoreo)
+  # ==========================================
+  - name: grafana
+    url: http://ia-factory-grafana:3000
+    retries: 2
+    connect_timeout: 5000
+    write_timeout: 60000
+    read_timeout: 60000
+    
+    routes:
+      - name: grafana-route
+        paths:
+          - /grafana
+        strip_path: false
+        preserve_host: false
+    
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - http://localhost:3000
+            - https://aifactory.api-ux.com
+          methods:
+            - GET
+            - POST
+            - PUT
+            - DELETE
+            - PATCH
+            - OPTIONS
+          headers:
+            - Accept
+            - Accept-Language
+            - Content-Language
+            - Content-Type
+            - Authorization
+          credentials: true
+      
+      - name: request-transformer
+        config:
+          add:
+            headers:
+              - X-Forwarded-Proto:https
+              - X-Forwarded-Host:aifactory.api-ux.com
+              - X-Forwarded-Port:443
+              - X-Scheme:https
+              - X-Forwarded-Prefix:/grafana
+      
+      - name: correlation-id
+        config:
+          header_name: X-Correlation-ID
+          generator: uuid
+          echo_downstream: true
+
+  # ==========================================
+  # Service 8: Storage Service
+  # ==========================================
+  - name: storage-service
+    url: http://storage-service:8206
+    retries: 3
+    connect_timeout: 5000
+    write_timeout: 90000    # 90s para operaciones largas (uploads)
+    read_timeout: 90000
+    
+    routes:
+      # Rutas ESPECÍFICAS para conversaciones y mensajes (historial de chat)
+      - name: storage-conversations
+        paths:
+          - /v1/conversations
+        strip_path: false
+        preserve_host: false
+        regex_priority: 25  # ALTA prioridad - antes que rest-api
+      
+      # Rutas para datos de proyecto (backlog, diagramas) bajo /v1/projects/{id}/
+      - name: storage-project-data
+        paths:
+          - /v1/projects/~/backlog
+          - /v1/projects/~/diagrams
+          - /v1/projects/~/conversations  # Conversaciones por proyecto
+        strip_path: false
+        preserve_host: false
+        regex_priority: 25  # ALTA prioridad - no debe chocar con creación de proyectos
+    
+    plugins:
+      - name: correlation-id
+        config:
+          header_name: X-Correlation-ID
+          generator: uuid
+          echo_downstream: true
+      - name: prometheus
+
+# ============================================
+# PLUGINS GLOBALES
+# ============================================
+# Estos plugins se aplican a TODAS las peticiones
+
+plugins:
+  # ==========================================
+  # Rate Limiting Global (ACTIVADO en Fase 2.2)
+  # ==========================================
+  - name: rate-limiting
+    config:
+      # Límites generosos para MVP (se ajustarán en producción)
+      minute: 1000       # 1000 requests por minuto por IP
+      hour: 10000        # 10000 requests por hora por IP
+      
+      # Policy: local (sin Redis)
+      # Ventaja: Simple, sin dependencias externas
+      # Desventaja: Contador se reinicia si Kong reinicia
+      # TODO Fase 6: Migrar a "redis" para counter compartido
+      policy: local
+      
+      # Fault tolerant: Si el contador falla, permite el request
+      # Evita que rate limiting cause downtime
+      fault_tolerant: true
+      
+      # Hide client headers: No exponer límites al cliente (seguridad)
+      hide_client_headers: false  # false = cliente ve X-RateLimit-* headers
+      
+      # Límite por: IP del cliente (default)
+      # Alternativas: consumer, credential, service, header, path
+      limit_by: ip
+  
+  # ==========================================
+  # Request Size Limiting
+  # ==========================================
+  - name: request-size-limiting
+    config:
+      # Payload máximo: 500 MB (aumentado para soportar archivos adjuntos)
+      # Previene ataques con payloads enormes
+      allowed_payload_size: 500
+      
+      # Size unit: megabytes
+      size_unit: megabytes
+      
+      # Require content length: Rechazar si no hay Content-Length header
+      require_content_length: false  # false = más permisivo
+
+# ============================================
+# NOTAS PARA DEV JUNIOR
+# ============================================
+#
+# 1. ¿Qué es un "service" en Kong?
+#    - Es un backend al que Kong puede rutear
+#    - Ejemplo: rest-api, mcp-hub, orchestrator
+#    - Cada service tiene su URL interna
+#
+# 2. ¿Qué es un "route" en Kong?
+#    - Es un path que el cliente usa para acceder
+#    - Ejemplo: /api/v1 → rest-api:8000
+#    - Kong matchea el path y rutea al service correcto
+#
+# 3. ¿Qué es "strip_path: false"?
+#    - false: Kong envía el path completo al backend
+#    - Ejemplo: /api/v1/users → backend recibe /api/v1/users
+#    - true: Kong quita el path del route
+#    - Ejemplo: /api/v1/users → backend recibe /users
+#
+# 4. ¿Qué hace el plugin correlation-id?
+#    - Genera un UUID único para cada request
+#    - Lo agrega como header X-Correlation-ID
+#    - Permite hacer tracing end-to-end
+#    - Útil para debugging
+#
+# 5. ¿Qué hace el plugin prometheus?
+#    - Cuenta requests, latency, errores
+#    - Expone métricas en /metrics
+#    - Prometheus las recolecta automáticamente
+#
+# 6. ¿Cómo funciona rate-limiting?
+#    - Kong cuenta requests por IP
+#    - Si excede límite → retorna HTTP 429 (Too Many Requests)
+#    - Headers informativos: X-RateLimit-Limit-Minute, X-RateLimit-Remaining-Minute
+#    - Contador se reinicia cada minuto/hora
+#
+# 7. ¿Qué es "_format_version: 3.0"?
+#    - Versión del formato del archivo de config
+#    - Kong 3.x usa formato 3.0
+#    - Importante para compatibilidad
+#
+# 8. ¿Qué es "_transform: true"?
+#    - Permite usar variables en la config
+#    - Ejemplo: $(headers['X-Correlation-ID'])
+#    - Hace la config más dinámica
+#
+# 9. ¿Por qué timeouts tan largos (60-90s)?
+#    - LLM requests pueden tardar
+#    - Owner/Architect agents hacen operaciones largas
+#    - Mejor timeout largo que requests fallando
+#
+# 10. ¿Qué pasa si un backend está DOWN?
+#     - Kong reintenta hasta 3 veces (retries: 3)
+#     - Si sigue fallando, retorna 503 Service Unavailable
+#     - Circuit breaker (Fase 6) manejará esto mejor
+#
+# 11. ¿Qué es "policy: local" en rate-limiting?
+#     - local: Contador en memoria de Kong (se pierde al reiniciar)
+#     - redis: Contador en Redis (persistente, compartido entre Kongs)
+#     - cluster: Contador compartido entre nodos Kong
+#     - Para MVP usamos "local" (más simple)
+#
+# 12. ¿Qué es "fault_tolerant: true"?
+#     - Si el contador de rate limit falla, permite el request
+#     - Evita que rate limiting cause downtime
+#     - Mejor permitir algunos requests extra que bloquear todo
+#
+# 13. ¿Por qué límites tan altos (1000/min)?
+#     - MVP necesita ser permisivo
+#     - Evitamos bloquear usuarios legítimos durante testing
+#     - En producción se ajustarán según métricas reales
+#     - Ejemplo producción: 100/min para usuarios free, 1000/min para premium
+#
+# 14. ¿Qué headers agrega rate-limiting?
+#     - X-RateLimit-Limit-Minute: 1000 (límite por minuto)
+#     - X-RateLimit-Remaining-Minute: 998 (requests restantes)
+#     - X-RateLimit-Limit-Hour: 10000 (límite por hora)
+#     - X-RateLimit-Remaining-Hour: 9998 (requests restantes)
+#     - Útil para que el cliente sepa cuándo está cerca del límite
+#
+# 15. ¿Qué es request-size-limiting?
+#     - Limita el tamaño del body del request
+#     - Previene ataques con payloads de GB
+#     - 10 MB es suficiente para la mayoría de APIs
+#     - Si necesitas más (ej: upload de videos), excluye esas rutas

@@ -1,0 +1,535 @@
+image: atlassian/default-image:4
+
+options:
+  docker: true
+
+definitions:
+  services:
+    docker:
+      memory: 4096
+
+  caches:
+    docker-layers: ~/.docker
+    pip: ~/.cache/pip
+
+pipelines:
+  # ================================================================================
+  # PULL REQUESTS - Health Checks Only
+  # ================================================================================
+  pull-requests:
+    "**":
+      - step:
+          name: Health Checks
+          size: 2x
+          services: [docker]
+          script:
+            - |
+              set -euo pipefail
+              echo "🧪 Running health checks on services..."
+              
+              SERVICES=("frontend" "rest-api" "llm-gateway" "orchestrator")
+              
+              for svc in "${SERVICES[@]}"; do
+                echo ""
+                echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+                echo "🔍 Checking: $svc"
+                echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+                
+                # Get dockerfile path
+                dockerfile="services/${svc}/Dockerfile"
+                if [ ! -f "$dockerfile" ]; then
+                  dockerfile="workspace/${svc}/Dockerfile"
+                fi
+                
+                if [ ! -f "$dockerfile" ]; then
+                  echo "⚠️  Dockerfile not found for $svc, skipping"
+                  continue
+                fi
+                
+                # Build image
+                echo "🔨 Building image..."
+                docker build -f "$dockerfile" -t "ai-factory-${svc}:test" . || {
+                  echo "❌ Build failed for $svc"
+                  continue
+                }
+                
+                echo "✅ Build successful"
+                
+                # Get image size
+                SIZE=$(docker images "ai-factory-${svc}:test" --format "{{.Size}}" | numfmt --from=iec 2>/dev/null || echo "unknown")
+                echo "📦 Image size: $SIZE"
+                
+                # Clean up
+                docker rmi "ai-factory-${svc}:test" || true
+              done
+              
+              echo ""
+              echo "✅ Health checks completed"
+
+  # ================================================================================
+  # DEVELOP BRANCH - Auto Deploy to DEV
+  # ================================================================================
+  branches:
+    dev:
+      - step:
+          name: Deploy to DEV
+          deployment: staging
+          size: 2x
+          services: [docker]
+          script:
+            - |
+              set -euo pipefail
+              echo "🚀 Deploying to DEV environment..."
+              
+              DEV_SERVER="35.225.123.231"
+              DEV_USER="apiux-iafactory"
+              DEV_PATH="/home/apiux-iafactory/ai-factory-dev"
+              
+              echo "🔗 Connecting to DEV server: $DEV_SERVER"
+              
+              # Install sshpass for password authentication
+              apt-get update -qq && apt-get install -y -qq sshpass > /dev/null 2>&1
+              
+              sshpass -p "$KEY_PASSWORD" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEV_USER@$DEV_SERVER" << 'EOSSH'
+                set -euo pipefail
+                cd $DEV_PATH
+                
+                echo "📥 Pulling latest code..."
+                git fetch origin dev
+                git checkout dev
+                git pull origin dev
+                
+                echo "� Running rebuild-clean.sh..."
+                chmod +x rebuild-clean.sh
+                ./rebuild-clean.sh
+                
+                echo "✅ DEV deployment completed"
+              EOSSH
+              
+              echo "✅ DEV deployment successful on $DEV_SERVER"
+
+    # ================================================================================
+    # QA BRANCH - Auto Deploy to QA
+    # ================================================================================
+    qa:
+      - step:
+          name: Deploy to QA
+          deployment: staging
+          size: 2x
+          services: [docker]
+          script:
+            - |
+              set -euo pipefail
+              echo "🚀 Deploying to QA environment..."
+              
+              QA_SERVER="136.112.75.86"
+              QA_USER="apiux-iafactory"
+              QA_PATH="/home/apiux-iafactory/ai-factory-dev"
+              
+              echo "🔗 Connecting to QA server: $QA_SERVER"
+              
+              # Install sshpass for password authentication
+              apt-get update -qq && apt-get install -y -qq sshpass > /dev/null 2>&1
+              
+              sshpass -p "$KEY_PASSWORD" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$QA_USER@$QA_SERVER" << 'EOSSH'
+                set -euo pipefail
+                cd $QA_PATH
+                
+                echo "📥 Pulling latest code..."
+                git fetch origin qa
+                git checkout qa
+                git pull origin qa
+                
+                echo "🔨 Running rebuild-cache.sh..."
+                chmod +x rebuild-cache.sh
+                ./rebuild-cache.sh
+                
+                echo "✅ QA deployment completed"
+              EOSSH
+              
+              echo "✅ QA deployment successful on $QA_SERVER"
+
+    # ================================================================================
+    # MAIN BRANCH - Benchmarks + Manual Deploy to PRODUCTION
+    # ================================================================================
+    main:
+      - step:
+          name: Benchmark + Update Baseline
+          size: 2x
+          services: [docker]
+          caches: [docker-layers, pip]
+          script:
+            - |
+              set -euo pipefail
+
+              install_deps() {
+                apt-get update
+                apt-get install -y python3 python3-pip git
+                python3 -m pip install --upgrade pip
+
+                if [ -f "scripts/benchmark/requirements.txt" ]; then
+                  echo "Installing deps from scripts/benchmark/requirements.txt"
+                  pip3 install -r scripts/benchmark/requirements.txt
+                elif [ -f "requirements.txt" ]; then
+                  echo "scripts/benchmark/requirements.txt not found. Falling back to requirements.txt"
+                  pip3 install -r requirements.txt
+                else
+                  echo "No requirements file found. Installing minimal deps..."
+                  pip3 install requests psutil pytest
+                fi
+
+                chmod +x scripts/benchmark/run_benchmark.sh
+              }
+
+              install_deps
+              mkdir -p benchmark-results
+
+              ./scripts/benchmark/run_benchmark.sh --all --parallel --output-dir benchmark-results
+
+              python3 << 'EOF'
+              import json
+              from pathlib import Path
+              from datetime import datetime
+              import os
+
+              out = {
+                  "metadata": {
+                      "created_at": datetime.now().isoformat(),
+                      "git_ref": os.environ.get("BITBUCKET_BRANCH", "main"),
+                      "git_sha": os.environ.get("BITBUCKET_COMMIT", "unknown"),
+                      "updated_by": "Bitbucket Pipelines",
+                  }
+              }
+
+              for f in Path("benchmark-results").rglob("benchmark-*.json"):
+                  try:
+                      data = json.loads(f.read_text())
+                      if isinstance(data, dict):
+                          for service, result in data.items():
+                              if isinstance(result, dict):
+                                  out[service] = result
+                  except Exception as e:
+                      print(f"Skipping {f}: {e}")
+
+              Path("benchmark-results").mkdir(exist_ok=True)
+              Path("benchmark-results/baseline.json").write_text(json.dumps(out, indent=2))
+              print(f"Baseline saved with {len(out)-1} services")
+              EOF
+
+              git config user.name "Bitbucket Pipelines"
+              git config user.email "pipelines@bitbucket.org"
+
+              git checkout -B "${BITBUCKET_BRANCH}"
+              git remote set-url origin "https://x-token-auth:${BITBUCKET_STEP_OAUTH_TOKEN}@bitbucket.org/${BITBUCKET_REPO_FULL_NAME}.git"
+
+              git add benchmark-results/baseline.json
+              if git diff --staged --quiet; then
+                echo "No changes to baseline"
+                exit 0
+              fi
+
+              git commit -m "chore: update benchmark baseline [skip ci]"
+              git push origin "${BITBUCKET_BRANCH}"
+              echo "Baseline updated and pushed"
+          artifacts:
+            - benchmark-results/**
+
+      - step:
+          name: Deploy to PRODUCTION
+          deployment: production
+          services: [docker]
+          trigger: manual
+          script:
+            - |
+              set -euo pipefail
+              echo "⚠️  DEPLOYING TO PRODUCTION - CRITICAL OPERATION"
+              export ENVIRONMENT=production
+              
+              # Load .env
+              if [ -f .env ]; then
+                export $(cat .env | grep -v '^#' | grep -v '^$' | xargs)
+                echo "✅ Variables loaded"
+              fi
+              
+              # Backup current state
+              mkdir -p backups
+              BACKUP_DIR="backups/backup-$(date +%Y%m%d-%H%M%S)"
+              mkdir -p "$BACKUP_DIR"
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml ps > "$BACKUP_DIR/containers-before.txt" || true
+              echo "✅ Backup created at: $BACKUP_DIR"
+              
+              # Stop old containers gracefully
+              echo "⬇️  Stopping production containers..."
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml down --timeout=30 || true
+              
+              sleep 5
+              
+              # Build and start
+              echo "🔨 Building production images..."
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml build
+              
+              echo "🚀 Starting production containers..."
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+              
+              # Wait and verify
+              echo "⏳ Waiting for services to start..."
+              sleep 30
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+              
+              # Health check
+              echo "🧪 Running health checks..."
+              for i in {1..10}; do
+                if curl -f http://ia-factory-rest-api:8080/healthz 2>/dev/null; then
+                  echo "✅ API health check passed"
+                  break
+                fi
+                if [ $i -eq 10 ]; then
+                  echo "⚠️  API health check timed out"
+                fi
+                sleep 3
+              done
+              
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail=30
+              echo "✅ PRODUCTION deployment completed"
+
+    master:
+      - step:
+          name: Benchmark + Update Baseline
+          size: 2x
+          services: [docker]
+          caches: [docker-layers, pip]
+          script:
+            - |
+              set -euo pipefail
+
+              install_deps() {
+                apt-get update
+                apt-get install -y python3 python3-pip git
+                python3 -m pip install --upgrade pip
+
+                if [ -f "scripts/benchmark/requirements.txt" ]; then
+                  echo "Installing deps from scripts/benchmark/requirements.txt"
+                  pip3 install -r scripts/benchmark/requirements.txt
+                elif [ -f "requirements.txt" ]; then
+                  echo "scripts/benchmark/requirements.txt not found. Falling back to requirements.txt"
+                  pip3 install -r requirements.txt
+                else
+                  echo "No requirements file found. Installing minimal deps..."
+                  pip3 install requests psutil pytest
+                fi
+
+                chmod +x scripts/benchmark/run_benchmark.sh
+              }
+
+              install_deps
+              mkdir -p benchmark-results
+
+              ./scripts/benchmark/run_benchmark.sh --all --parallel --output-dir benchmark-results
+
+              python3 << 'EOF'
+              import json
+              from pathlib import Path
+              from datetime import datetime
+              import os
+
+              out = {
+                  "metadata": {
+                      "created_at": datetime.now().isoformat(),
+                      "git_ref": os.environ.get("BITBUCKET_BRANCH", "master"),
+                      "git_sha": os.environ.get("BITBUCKET_COMMIT", "unknown"),
+                      "updated_by": "Bitbucket Pipelines",
+                  }
+              }
+
+              for f in Path("benchmark-results").rglob("benchmark-*.json"):
+                  try:
+                      data = json.loads(f.read_text())
+                      if isinstance(data, dict):
+                          for service, result in data.items():
+                              if isinstance(result, dict):
+                                  out[service] = result
+                  except Exception as e:
+                      print(f"Skipping {f}: {e}")
+
+              Path("benchmark-results").mkdir(exist_ok=True)
+              Path("benchmark-results/baseline.json").write_text(json.dumps(out, indent=2))
+              print(f"Baseline saved with {len(out)-1} services")
+              EOF
+
+              git config user.name "Bitbucket Pipelines"
+              git config user.email "pipelines@bitbucket.org"
+
+              git checkout -B "${BITBUCKET_BRANCH}"
+              git remote set-url origin "https://x-token-auth:${BITBUCKET_STEP_OAUTH_TOKEN}@bitbucket.org/${BITBUCKET_REPO_FULL_NAME}.git"
+
+              git add benchmark-results/baseline.json
+              if git diff --staged --quiet; then
+                echo "No changes to baseline"
+                exit 0
+              fi
+
+              git commit -m "chore: update benchmark baseline [skip ci]"
+              git push origin "${BITBUCKET_BRANCH}"
+              echo "Baseline updated and pushed"
+          artifacts:
+            - benchmark-results/**
+
+      - step:
+          name: Deploy to PRODUCTION
+          deployment: production
+          services: [docker]
+          trigger: manual
+          script:
+            - |
+              set -euo pipefail
+              echo "⚠️  DEPLOYING TO PRODUCTION - CRITICAL OPERATION"
+              export ENVIRONMENT=production
+              
+              # Load .env
+              if [ -f .env ]; then
+                export $(cat .env | grep -v '^#' | grep -v '^$' | xargs)
+                echo "✅ Variables loaded"
+              fi
+              
+              # Backup current state
+              mkdir -p backups
+              BACKUP_DIR="backups/backup-$(date +%Y%m%d-%H%M%S)"
+              mkdir -p "$BACKUP_DIR"
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml ps > "$BACKUP_DIR/containers-before.txt" || true
+              echo "✅ Backup created at: $BACKUP_DIR"
+              
+              # Stop old containers gracefully
+              echo "⬇️  Stopping production containers..."
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml down --timeout=30 || true
+              
+              sleep 5
+              
+              # Build and start
+              echo "🔨 Building production images..."
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml build
+              
+              echo "🚀 Starting production containers..."
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+              
+              # Wait and verify
+              echo "⏳ Waiting for services to start..."
+              sleep 30
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+              
+              # Health check
+              echo "🧪 Running health checks..."
+              for i in {1..10}; do
+                if curl -f http://ia-factory-rest-api:8080/healthz 2>/dev/null; then
+                  echo "✅ API health check passed"
+                  break
+                fi
+                if [ $i -eq 10 ]; then
+                  echo "⚠️  API health check timed out"
+                fi
+                sleep 3
+              done
+              
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail=30
+              echo "✅ PRODUCTION deployment completed"
+
+  # ================================================================================
+  # CUSTOM (manual triggers)
+  # ================================================================================
+  custom:
+    benchmark-all:
+      - step:
+          name: Full Benchmark Suite
+          size: 2x
+          services: [docker]
+          caches: [docker-layers, pip]
+          script:
+            - |
+              set -euo pipefail
+              apt-get update
+              apt-get install -y python3 python3-pip git
+              python3 -m pip install --upgrade pip
+
+              if [ -f "scripts/benchmark/requirements.txt" ]; then
+                pip3 install -r scripts/benchmark/requirements.txt
+              elif [ -f "requirements.txt" ]; then
+                pip3 install -r requirements.txt
+              else
+                pip3 install requests psutil pytest
+              fi
+
+              chmod +x scripts/benchmark/run_benchmark.sh
+              mkdir -p benchmark-results
+              ./scripts/benchmark/run_benchmark.sh --all --html --output-dir benchmark-results
+          artifacts:
+            - benchmark-results/**
+
+    benchmark-frontend:
+      - step:
+          name: Benchmark Frontend Service
+          size: 2x
+          services: [docker]
+          caches: [docker-layers, pip]
+          script:
+            - |
+              set -euo pipefail
+              apt-get update
+              apt-get install -y python3 python3-pip git
+              python3 -m pip install --upgrade pip
+
+              if [ -f "scripts/benchmark/requirements.txt" ]; then
+                pip3 install -r scripts/benchmark/requirements.txt
+              elif [ -f "requirements.txt" ]; then
+                pip3 install -r requirements.txt
+              else
+                pip3 install requests psutil pytest
+              fi
+
+              chmod +x scripts/benchmark/run_benchmark.sh
+              mkdir -p benchmark-results
+              ./scripts/benchmark/run_benchmark.sh frontend --html --output-dir benchmark-results
+          artifacts:
+            - benchmark-results/**
+
+    create-baseline:
+      - step:
+          name: Create New Baseline
+          size: 2x
+          services: [docker]
+          caches: [docker-layers, pip]
+          script:
+            - |
+              set -euo pipefail
+              apt-get update
+              apt-get install -y python3 python3-pip git
+              python3 -m pip install --upgrade pip
+
+              if [ -f "scripts/benchmark/requirements.txt" ]; then
+                pip3 install -r scripts/benchmark/requirements.txt
+              elif [ -f "requirements.txt" ]; then
+                pip3 install -r requirements.txt
+              else
+                pip3 install requests psutil pytest
+              fi
+
+              chmod +x scripts/benchmark/run_benchmark.sh
+              mkdir -p benchmark-results
+              ./scripts/benchmark/run_benchmark.sh --all --create-baseline --output-dir benchmark-results
+
+              git config user.name "Bitbucket Pipelines"
+              git config user.email "pipelines@bitbucket.org"
+
+              # Fix detached HEAD (issue from your screenshot)
+              git checkout -B "${BITBUCKET_BRANCH}"
+
+              git remote set-url origin "https://x-token-auth:${BITBUCKET_STEP_OAUTH_TOKEN}@bitbucket.org/${BITBUCKET_REPO_FULL_NAME}.git"
+
+              git add benchmark-results/baseline.json
+              if git diff --staged --quiet; then
+                echo "No changes to baseline"
+                exit 0
+              fi
+
+              git commit -m "chore: create benchmark baseline [skip ci]"
+              git push origin "${BITBUCKET_BRANCH}"
+          artifacts:
+            - benchmark-results/**

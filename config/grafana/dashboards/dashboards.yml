@@ -1,0 +1,66 @@
+# ============================================
+# Grafana Dashboard Provisioning
+# ============================================
+# Este archivo le dice a Grafana dónde encontrar los dashboards
+# Los dashboards se crearán en Fase 4
+
+apiVersion: 1
+
+# Lista de proveedores de dashboards
+providers:
+  - name: 'AI Factory Dashboards'
+    # ID único del proveedor
+    orgId: 1
+    
+    # Carpeta donde estarán los dashboards en la UI de Grafana
+    folder: 'AI Factory'
+    
+    # Tipo de proveedor (file = archivos JSON locales)
+    type: file
+    
+    # Opciones del proveedor
+    options:
+      # Ruta donde están los archivos JSON de los dashboards
+      path: /etc/grafana/provisioning/dashboards
+      
+      # Si los dashboards se pueden editar desde la UI
+      # true = puedes editarlos y se guardan los cambios
+      # false = solo lectura
+      foldersFromFilesStructure: true
+
+# ============================================
+# ESTRUCTURA ESPERADA
+# ============================================
+# Los dashboards se guardarán como archivos JSON en:
+# /etc/grafana/provisioning/dashboards/
+#
+# Ejemplo:
+# - overview.json         → Dashboard general del sistema
+# - mcp-tools.json        → Dashboard de MCP tools
+# - circuit-breakers.json → Dashboard de circuit breakers
+#
+# Los dashboards están guardados aquí de forma permanente:
+# - token-metrics.json           → Dashboard de métricas de tokens
+# - container-metrics.json       → Dashboard CONSOLIDADO de estado y métricas de contenedores
+#                                  (UP/DOWN, HEALTHY/UNHEALTHY, CPU, Memoria, Red, Disco)
+# - system-resources.json        → Dashboard de consumo de CPU/Memoria/Disco del host
+
+# ============================================
+# NOTAS PARA DEV JUNIOR
+# ============================================
+#
+# 1. ¿Qué es "provisioning"?
+#    - Configuración automática al iniciar Grafana
+#    - No tienes que crear datasources/dashboards manualmente
+#    - Grafana los carga automáticamente de estos archivos
+#
+# 2. ¿Por qué archivos JSON?
+#    - Los dashboards de Grafana se pueden exportar como JSON
+#    - Puedes versionarlos en Git
+#    - Puedes restaurarlos fácilmente
+#
+# 3. ¿Por qué foldersFromFilesStructure: true?
+#    - Permite organizar dashboards en subcarpetas
+#    - Ejemplo: dashboards/apis/, dashboards/agents/
+#    - Se refleja en la UI de Grafana
+

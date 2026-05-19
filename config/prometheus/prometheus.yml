@@ -1,0 +1,281 @@
+# ============================================
+# Prometheus Configuration - AI Factory
+# ============================================
+# Prometheus "recolecta" métricas de tus servicios automáticamente
+# Cada servicio expone un endpoint /metrics que Prometheus lee
+
+# ============================================
+# CONFIGURACIÓN GLOBAL
+# ============================================
+global:
+  # Cada cuánto tiempo Prometheus pregunta "¿cómo estás?" a los servicios
+  # 15 segundos es un buen balance entre precisión y carga
+  scrape_interval: 15s
+  
+  # Cada cuánto evalúa las reglas de alerta (Fase 9: ACTIVADO ✅)
+  evaluation_interval: 15s
+  
+  # Labels que se agregan a TODAS las métricas
+  # Útil para identificar de qué ambiente vienen
+  external_labels:
+    cluster: 'ai-factory-dev'
+    environment: 'development'
+
+# ============================================
+# ALERTING RULES (Fase 9)
+# ============================================
+# Carga reglas de alerta desde archivos externos
+rule_files:
+  - '/etc/prometheus/alerts.yml'
+  - '/etc/prometheus/mcp_alerts.yml'  # Fase 2: Alertas específicas MCP
+
+# ============================================
+# JOBS DE SCRAPING (Recolección de Métricas)
+# ============================================
+# Un "job" es un grupo de servicios similares que Prometheus monitorea
+# Cada job tiene un nombre y una lista de "targets" (servicios a monitorear)
+
+scrape_configs:
+  # ==========================================
+  # Job 1: Prometheus se monitorea a sí mismo
+  # ==========================================
+  - job_name: 'prometheus'
+    # Métricas propias de Prometheus (cuánta memoria usa, etc.)
+    static_configs:
+      - targets: ['localhost:9090']
+        # Labels se agregan aquí, dentro de static_configs
+        labels:
+          component: 'monitoring'
+  
+  # ==========================================
+  # Job 2: REST API
+  # ==========================================
+  # La REST API expondrá un endpoint /metrics en Fase 4
+  - job_name: 'rest-api'
+    # Ruta donde el servicio expone las métricas
+    metrics_path: '/metrics'
+    # Cada 30s (menos frecuente porque es un servicio simple)
+    scrape_interval: 30s
+    # Timeout para la petición
+    scrape_timeout: 10s
+    static_configs:
+      # 'rest-api:8000' usa el nombre del servicio en Docker
+      # Docker resuelve esto automáticamente a la IP correcta
+      - targets: ['rest-api:8000']
+        labels:
+          component: 'api'
+          layer: 'api-layer'
+
+  # ==========================================
+  # Job 2.5: Frontend (Next.js) - Monitored via cAdvisor
+  # ==========================================
+  # No monitoreamos el endpoint del frontend directamente
+  # Sino su estado via el sistema (CPU, Memory, etc)
+  # Las métricas vienen de cAdvisor que expone /metrics
+  # Usamos label matching para filtrar solo el frontend
+  # Nota: El estado UP/DOWN se detecta por cAdvisor
+
+  # ==========================================
+  # Job 3: MCP Hub
+  # ==========================================
+  - job_name: 'mcp-hub'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    static_configs:
+      - targets: ['mcp-hub:8001']
+        labels:
+          component: 'mcp'
+          layer: 'api-layer'
+  
+  # ==========================================
+  # Job 4: MCP Proxy
+  # ==========================================
+  - job_name: 'mcp-proxy'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    static_configs:
+      - targets: ['mcp-proxy:8002']
+        labels:
+          component: 'mcp'
+          layer: 'api-layer'
+  
+  # ==========================================
+  # Job 5: Orchestrator
+  # ==========================================
+  - job_name: 'orchestrator'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    static_configs:
+      - targets: ['orchestrator:8100']
+        labels:
+          component: 'orchestrator'
+          layer: 'orchestration'
+  
+  # ==========================================
+  # Job 6: Owner Agent
+  # ==========================================
+  - job_name: 'owner-agent'
+    metrics_path: '/metrics/'
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    static_configs:
+      - targets: ['owner-agent:8201']
+        labels:
+          agent_type: 'owner'
+          component: 'agent'
+          layer: 'agent-layer'
+  #         agent_type: 'owner'
+  
+  # ==========================================
+  # Job 7: Architect Agent
+  # ==========================================
+  - job_name: 'architect-agent'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    static_configs:
+      - targets: ['architect-agent:8200']
+        labels:
+          component: 'agent'
+          layer: 'agent-layer'
+          agent_type: 'architect'
+  
+  # ==========================================
+  # Job 8: Developer Agent
+  # ==========================================
+  - job_name: 'developer-agent'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    static_configs:
+      - targets: ['developer-agent:8202']
+        labels:
+          component: 'agent'
+          layer: 'agent-layer'
+          agent_type: 'developer'
+  
+  # ==========================================
+  # Job 9: LLM Gateway
+  # ==========================================
+  - job_name: 'llm-gateway'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    static_configs:
+      - targets: ['llm-gateway:8000']
+        labels:
+          component: 'llm'
+          layer: 'external'
+
+  # ==========================================
+  # Job 9.5: LLM Unified Provider (NEW ARCHITECTURE)
+  # ==========================================
+  # Consolidated LLM provider with all providers as plugins
+  # Replaces individual groq/deepseek/gemini/anthropic services
+  - job_name: 'llm-unified-provider'
+    metrics_path: '/metrics'
+    scrape_interval: 15s  # More frequent for better latency tracking
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['llm-unified-provider:9090']  # Dedicated metrics port
+        labels:
+          component: 'llm'
+          layer: 'external'
+          architecture: 'unified'
+
+  # ==========================================
+  # Job 10: Kong Gateway (Fase 2 - ACTIVADO ✅)
+  # ==========================================
+  - job_name: 'kong'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    static_configs:
+      - targets: ['kong:8090']
+        labels:
+          component: 'gateway'
+          layer: 'entry'
+
+  # ==========================================
+  # Node Exporter - Métricas del Host (NUEVO ✅)
+  # ==========================================
+  - job_name: 'node-exporter'
+    static_configs:
+      - targets: ['node-exporter:9100']
+        labels:
+          component: 'infrastructure'
+          monitored: 'host'
+
+  # ==========================================
+  # Job 15: cAdvisor - Métricas de Contenedores (NUEVO ✅)
+  # ==========================================
+  - job_name: 'cadvisor'
+    static_configs:
+      - targets: ['cadvisor:8080']
+        labels:
+          component: 'infrastructure'
+          monitored: 'containers'
+
+  # ==========================================
+  # Job: Docker Health Check Exporter
+  # Monitorea el estado de healthcheck de contenedores
+  # ==========================================
+  - job_name: 'docker-healthcheck-exporter'
+    static_configs:
+      - targets: ['docker-healthcheck-exporter:8888']
+        labels:
+          component: 'infrastructure'
+          monitored: 'docker-health'
+
+# ============================================
+# ALERTING CONFIGURATION
+# ============================================
+# Configura cómo Prometheus envía alertas a Alertmanager
+# Alertmanager se encarga de:
+#   - Deduplicar alertas duplicadas
+#   - Agrupar alertas relacionadas
+#   - Enviar notificaciones (email, Slack, etc.)
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - 'alertmanager:9093'
+
+# ============================================
+# NOTAS PARA DEV JUNIOR
+# ============================================
+# 
+# 1. ¿Qué es un "target"?
+#    - Es un servicio que Prometheus monitorea
+#    - Formato: 'nombre-servicio:puerto'
+#    - Ejemplo: 'rest-api:8000' significa "servicio rest-api en puerto 8000"
+#
+# 2. ¿Qué es "scrape"?
+#    - "Scrape" = "raspar" o "recolectar"
+#    - Prometheus hace una petición HTTP GET a /metrics
+#    - El servicio responde con sus estadísticas
+#    - Prometheus guarda esas estadísticas
+#
+# 3. ¿Por qué algunos targets van a fallar al inicio?
+#    - Los servicios AÚN NO tienen el endpoint /metrics
+#    - Lo agregaremos en Fase 4
+#    - Por ahora es normal ver targets "DOWN"
+#    - Prometheus seguirá intentando cada 30s
+#
+# 4. ¿Qué métricas se recolectan?
+#    - Requests por segundo
+#    - Latencia (tiempo de respuesta)
+#    - Errores
+#    - Memoria usada
+#    - CPU usada
+#    - Y más... (lo veremos en Fase 4)
+#
+# 5. ¿Dónde se guardan las métricas?
+#    - En el volumen 'prometheus-data'
+#    - Retención: 15 días (configurable)
+#    - Base de datos optimizada para series temporales
+#
+# 6. ¿Qué son los "labels"?
+#    - Son como "etiquetas" o "tags" para organizar métricas
+#    - Ejemplo: component=api, layer=api-layer
+#    - Permiten filtrar y agrupar en las consultas
+#    - Muy útil cuando tienes muchos servicios

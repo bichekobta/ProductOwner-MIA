@@ -1,0 +1,70 @@
+# ============================================
+# Grafana Datasource - Prometheus
+# ============================================
+# Este archivo le dice a Grafana DÓNDE buscar las métricas
+# En este caso, las buscará en Prometheus
+
+apiVersion: 1
+
+# Lista de datasources (fuentes de datos)
+# Puedes tener múltiples: Prometheus, PostgreSQL, etc.
+datasources:
+  - name: Prometheus
+    # Tipo de datasource
+    type: prometheus
+    
+    # Cómo accede Grafana a Prometheus:
+    # - proxy: Grafana hace la petición desde el servidor
+    # - direct: El navegador hace la petición directamente
+    # Usamos "proxy" porque Prometheus está en la red Docker
+    access: proxy
+    
+    # URL de Prometheus
+    # Usamos el nombre del servicio en Docker (prometheus:9090)
+    url: http://prometheus:9090
+    
+    # Este datasource será el predeterminado
+    isDefault: true
+    
+    # Se puede editar desde la UI de Grafana
+    editable: true
+    
+    # Configuración JSON adicional
+    jsonData:
+      # Intervalo mínimo entre queries (para no saturar Prometheus)
+      timeInterval: "15s"
+      
+      # Método HTTP
+      httpMethod: POST
+    
+    # Versión del datasource (para Grafana)
+    version: 1
+
+# ============================================
+# NOTAS PARA DEV JUNIOR
+# ============================================
+# 
+# 1. ¿Qué es un datasource?
+#    - Es una "fuente de datos"
+#    - Le dice a Grafana de dónde sacar información
+#    - Puede ser Prometheus, PostgreSQL, MySQL, etc.
+#
+# 2. ¿Por qué "proxy"?
+#    - Grafana (servidor) hace la petición a Prometheus
+#    - El navegador solo ve los resultados
+#    - Más seguro y funciona mejor en Docker
+#
+# 3. ¿Por qué prometheus:9090 en lugar de localhost:9090?
+#    - Estamos en Docker
+#    - Los servicios se comunican por nombres (prometheus, grafana, etc.)
+#    - Docker resuelve automáticamente a la IP correcta
+#
+# 4. ¿Qué es isDefault: true?
+#    - Cuando crees un dashboard, usará este datasource automáticamente
+#    - No tienes que seleccionarlo cada vez
+#
+# 5. ¿Qué es timeInterval: 15s?
+#    - Prometheus scrape cada 15s
+#    - No tiene sentido pedir datos más rápido
+#    - Evita queries innecesarias
+

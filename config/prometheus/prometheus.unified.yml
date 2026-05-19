@@ -1,0 +1,228 @@
+# ============================================
+# Prometheus Configuration - UNIFICADA (PROD y DEV)
+# ============================================
+# Configuración unificada que usa las mismas métricas en PROD y DEV
+# La única diferencia es la frecuencia de scrape (configurada por ambiente)
+#
+# MÉTRICAS OBSERVABILIDAD LITE (14 métricas):
+# ===========================================
+# 🧠 Estado del sistema
+#   - system_status (gauge: 0=down, 1=healthy, 2=degraded)
+#   - using_fallback (gauge: 0=false, 1=true)
+#
+# 🤖 Agentes
+#   - agent_owner_up (gauge: 0=down, 1=up)
+#   - agents_up_total (gauge: cantidad)
+#   - agents_down_total (gauge: cantidad)
+#
+# ⏱️ Latencia básica
+#   - orchestrator_request_duration_ms (gauge: ms)
+#   - rest_api_request_duration_ms (gauge: ms)
+#
+# ❌ Errores
+#   - orchestrator_errors_total (counter: eventos)
+#   - rest_api_errors_total (counter: eventos)
+#
+# 🔌 Dependencias críticas
+#   - vector_service_reachable (gauge: 0=no, 1=sí)
+#   - llm_service_reachable (gauge: 0=no, 1=sí)
+#
+# 💻 Recursos (mínimo indispensable)
+#   - container_cpu_usage_percent (gauge: %)
+#   - container_memory_usage_mb (gauge: MB)
+#
+# ⚠️ Eventos relevantes
+#   - fallback_activations_total (counter: eventos)
+#   - agent_restart_total (counter: eventos)
+#
+# SERVICIOS MONITOREADOS (4-5):
+# - prometheus (auto-monitoreo)
+# - orchestrator (orquestación)
+# - rest-api (API principal)
+# - owner-agent (agente crítico)
+# - vector-service (dependencia crítica)
+# - llm-service (dependencia crítica - unified-provider o gateway)
+
+# ============================================
+# CONFIGURACIÓN GLOBAL
+# ============================================
+global:
+  # Scrape interval: se sobrescribe por ambiente
+  # PROD: 15s, DEV: 120s
+  scrape_interval: 15s
+  
+  # Evaluation interval: se sobrescribe por ambiente
+  # PROD: 15s, DEV: 120s
+  evaluation_interval: 15s
+  
+  # Labels que se agregan a TODAS las métricas
+  external_labels:
+    cluster: 'ai-factory'
+    environment: 'production'  # Se sobrescribe en DEV
+
+# ============================================
+# ALERTING RULES
+# ============================================
+rule_files:
+  - '/etc/prometheus/alerts.yml'
+  - '/etc/prometheus/mcp_alerts.yml'
+
+# ============================================
+# JOBS DE SCRAPING (Métricas Unificadas)
+# ============================================
+scrape_configs:
+  # ==========================================
+  # Job 1: Prometheus (Auto-monitoreo)
+  # Métricas: up, process_cpu_seconds_total, process_resident_memory_bytes
+  # ==========================================
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+        labels:
+          component: 'monitoring'
+          metric_type: 'essential'
+
+  # ==========================================
+  # Job 2: Orchestrator
+  # Métricas: orchestrator_request_duration_ms, orchestrator_errors_total,
+  #           system_status, using_fallback, fallback_activations_total
+  # ==========================================
+  - job_name: 'orchestrator'
+    metrics_path: '/metrics'
+    scrape_interval: 30s  # Se sobrescribe en DEV a 120s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['orchestrator:8100']
+        labels:
+          component: 'orchestrator'
+          layer: 'orchestration'
+          metric_type: 'essential'
+
+  # ==========================================
+  # Job 3: REST API
+  # Métricas: rest_api_request_duration_ms, rest_api_errors_total
+  # ==========================================
+  - job_name: 'rest-api'
+    metrics_path: '/metrics'
+    scrape_interval: 30s  # Se sobrescribe en DEV a 120s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['rest-api:8000']
+        labels:
+          component: 'api'
+          layer: 'api-layer'
+          metric_type: 'essential'
+
+  # ==========================================
+  # Job 4: Owner Agent
+  # Métricas: agent_owner_up, agents_up_total, agents_down_total,
+  #           agent_restart_total
+  # ==========================================
+  - job_name: 'owner-agent'
+    metrics_path: '/metrics'
+    scrape_interval: 30s  # Se sobrescribe en DEV a 120s
+    scrape_timeout: 15s
+    static_configs:
+      - targets: ['owner-agent:8201']
+        labels:
+          agent_type: 'owner'
+          component: 'agent'
+          layer: 'agent-layer'
+          metric_type: 'essential'
+
+  # ==========================================
+  # Job 5: Vector Service
+  # Métricas: vector_service_reachable
+  # ==========================================
+  - job_name: 'vector-service'
+    metrics_path: '/metrics'
+    scrape_interval: 30s  # Se sobrescribe en DEV a 120s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['vector-service:8205']
+        labels:
+          component: 'vector'
+          layer: 'external'
+          metric_type: 'essential'
+
+  # ==========================================
+  # Job 6: LLM Service (Unified Provider o Gateway)
+  # Métricas: llm_service_reachable
+  # ==========================================
+  - job_name: 'llm-service'
+    metrics_path: '/metrics'
+    scrape_interval: 30s  # Se sobrescribe en DEV a 120s
+    scrape_timeout: 10s
+    static_configs:
+      # Intentar unified-provider primero, luego gateway
+      - targets: ['llm-unified-provider:9090', 'llm-gateway:8000']
+        labels:
+          component: 'llm'
+          layer: 'external'
+          metric_type: 'essential'
+
+  # ==========================================
+  # Job 7: cAdvisor (Solo para recursos de contenedores)
+  # Métricas: container_cpu_usage_percent, container_memory_usage_mb
+  # NOTA: En DEV lite puede estar deshabilitado, pero la configuración está aquí
+  # ==========================================
+  - job_name: 'cadvisor'
+    metrics_path: '/metrics'
+    scrape_interval: 60s  # Menos frecuente (recursos no cambian tan rápido)
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['cadvisor:8080']
+        labels:
+          component: 'infrastructure'
+          monitored: 'containers'
+          metric_type: 'resources'
+    # En DEV lite, este job puede estar comentado o deshabilitado
+
+# ============================================
+# ALERTING CONFIGURATION
+# ============================================
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - 'alertmanager:9093'
+
+# ============================================
+# NOTAS SOBRE MÉTRICAS
+# ============================================
+# 
+# Las métricas deben ser expuestas por los servicios en sus endpoints /metrics
+# 
+# Ejemplo de implementación en Python (FastAPI):
+# ```python
+# from prometheus_client import Gauge, Counter
+# 
+# # Estado del sistema
+# system_status = Gauge('system_status', 'System status: 0=down, 1=healthy, 2=degraded')
+# using_fallback = Gauge('using_fallback', 'Fallback mode: 0=false, 1=true')
+# 
+# # Agentes
+# agent_owner_up = Gauge('agent_owner_up', 'Owner agent status: 0=down, 1=up')
+# agents_up_total = Gauge('agents_up_total', 'Number of active agents')
+# agents_down_total = Gauge('agents_down_total', 'Number of inactive agents')
+# 
+# # Latencia
+# orchestrator_request_duration_ms = Gauge('orchestrator_request_duration_ms', 'Orchestrator request duration in ms')
+# rest_api_request_duration_ms = Gauge('rest_api_request_duration_ms', 'REST API request duration in ms')
+# 
+# # Errores
+# orchestrator_errors_total = Counter('orchestrator_errors_total', 'Total orchestrator errors')
+# rest_api_errors_total = Counter('rest_api_errors_total', 'Total REST API errors')
+# 
+# # Dependencias
+# vector_service_reachable = Gauge('vector_service_reachable', 'Vector service reachable: 0=no, 1=yes')
+# llm_service_reachable = Gauge('llm_service_reachable', 'LLM service reachable: 0=no, 1=yes')
+# 
+# # Recursos (de cAdvisor o node-exporter)
+# container_cpu_usage_percent = Gauge('container_cpu_usage_percent', 'Container CPU usage %')
+# container_memory_usage_mb = Gauge('container_memory_usage_mb', 'Container memory usage in MB')
+# 
+# # Eventos
+# fallback_activations_total = Counter('fallback_activations_total', 'Total fallback activations')
+# agent_restart_total = Counter('agent_restart_total', 'Total agent restarts')
+# ```

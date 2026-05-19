@@ -1,0 +1,162 @@
+# ============================================================================
+# UNIFIED LLM PROVIDER - DOCKER COMPOSE
+# ============================================================================
+#
+# This docker-compose file provides:
+# - Unified LLM Provider service (FastAPI)
+# - Redis cache service
+# - Development and production configurations
+#
+# Usage:
+#   # Start services
+#   docker-compose up -d
+#
+#   # View logs
+#   docker-compose logs -f unified-provider
+#
+#   # Stop services
+#   docker-compose down
+#
+#   # Rebuild and start
+#   docker-compose up -d --build
+#
+# ============================================================================
+
+version: '3.8'
+
+services:
+  # ==========================================================================
+  # UNIFIED LLM PROVIDER
+  # ==========================================================================
+  unified-provider:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production  # Use 'development' for dev mode
+    container_name: llm-unified-provider
+    restart: unless-stopped
+
+    # Ports
+    ports:
+      - "8000:8000"  # API port
+
+    # Environment variables
+    environment:
+      # Application
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - DEBUG=${DEBUG:-false}
+      - WORKERS=${WORKERS:-4}
+
+      # Redis
+      - REDIS_URL=redis://redis:6379/0
+      - ENABLE_CACHE=${ENABLE_CACHE:-true}
+      - CACHE_TTL_SECONDS=${CACHE_TTL_SECONDS:-300}
+
+      # Providers
+      - ENABLED_PROVIDERS=${ENABLED_PROVIDERS:-groq,deepseek,gemini,anthropic}
+      - PROVIDER_TIMEOUT_SECONDS=${PROVIDER_TIMEOUT_SECONDS:-30.0}
+      - PROVIDER_MAX_RETRIES=${PROVIDER_MAX_RETRIES:-3}
+
+      # API Keys (from .env file)
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+
+      # CORS
+      - CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - CORS_ALLOW_CREDENTIALS=${CORS_ALLOW_CREDENTIALS:-true}
+
+    # Volumes (for development)
+    # volumes:
+    #   - ./app:/app/app:ro  # Mount source code (read-only)
+
+    # Dependencies
+    depends_on:
+      redis:
+        condition: service_healthy
+
+    # Health check
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+    # Networks
+    networks:
+      - llm-network
+
+  # ==========================================================================
+  # REDIS CACHE
+  # ==========================================================================
+  redis:
+    image: redis:7-alpine
+    container_name: llm-redis-cache
+    restart: unless-stopped
+
+    # Ports
+    ports:
+      - "6379:6379"
+
+    # Command with persistence
+    command: >
+      redis-server
+      --appendonly yes
+      --appendfsync everysec
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+
+    # Volumes for persistence
+    volumes:
+      - redis-data:/data
+
+    # Health check
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+
+    # Networks
+    networks:
+      - llm-network
+
+# ============================================================================
+# VOLUMES
+# ============================================================================
+volumes:
+  redis-data:
+    driver: local
+    name: llm-unified-provider-redis-data
+
+# ============================================================================
+# NETWORKS
+# ============================================================================
+networks:
+  llm-network:
+    driver: bridge
+    name: llm-unified-provider-network

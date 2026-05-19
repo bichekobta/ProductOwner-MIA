@@ -1,0 +1,242 @@
+@startuml AI Factory - Arquitectura con Plan 80/20
+!define RECTANGLE class
+!theme plain
+
+title AI Factory - Arquitectura Completa con Plan 80/20 Implementado
+
+skinparam rectangle {
+    BackgroundColor<<new>> #90EE90
+    BorderColor<<new>> #006400
+    BackgroundColor<<modified>> #FFD700
+    BorderColor<<modified>> #FF8C00
+    BackgroundColor<<existing>> #E0E0E0
+    BorderColor<<existing>> #808080
+}
+
+skinparam note {
+    BackgroundColor #FFFFE0
+    BorderColor #FFD700
+}
+
+' =====================================
+' CAPA 1: ENTRADA Y SEGURIDAD (NUEVA)
+' =====================================
+package "🔒 Capa de Entrada y Seguridad [NUEVA]" #TECHNOLOGY {
+    rectangle "**Nginx**\n[Reverse Proxy]\n⭐ NUEVO\n\n- HTTPS/TLS\n- SSL Termination\n- Load Balancing" as nginx <<new>>
+    
+    rectangle "**Kong Gateway**\n[API Gateway]\n⭐ NUEVO\n\n- Authentication (JWT)\n- Rate Limiting\n- Routing\n- Correlation ID\n- Prometheus Plugin" as kong <<new>>
+}
+
+' =====================================
+' CAPA 2: FRONTEND (MODIFICADO)
+' =====================================
+package "🎨 Capa de Presentación" {
+    rectangle "**AI Factory Frontend**\n[React + TypeScript]\n🔧 MODIFICADO\n\n- API Client (X-API-Key)\n- Auth interceptors\n- Request ID display" as frontend <<modified>>
+}
+
+' =====================================
+' CAPA 3: API LAYER (MODIFICADOS)
+' =====================================
+package "🌐 Capa de API" {
+    rectangle "**REST API**\n[FastAPI]\n🔧 MODIFICADO\n\n+ JWT auth endpoints\n+ Request ID middleware\n+ Structured logging\n+ Metrics endpoint" as restapi <<modified>>
+    
+    rectangle "**MCP Hub**\n[FastAPI + MCP]\n🔧 MODIFICADO\n\n+ Request ID middleware\n+ Circuit breaker client\n+ Structured logging\n+ Metrics endpoint" as mcphub <<modified>>
+    
+    rectangle "**MCP Proxy**\n[FastAPI + stdio]\n🔧 MODIFICADO\n\n+ Request ID middleware\n+ Structured logging\n+ Metrics endpoint" as mcpproxy <<modified>>
+}
+
+' =====================================
+' CAPA 4: ORCHESTRATION (MODIFICADO)
+' =====================================
+package "🎯 Capa de Orquestación" {
+    rectangle "**Agent Orchestrator**\n[FastAPI]\n🔧 MODIFICADO\n\n+ ResilientHTTPClient\n+ Circuit breakers\n+ SessionManager (Redis)\n+ Request ID propagation\n+ Retry policies" as orchestrator <<modified>>
+}
+
+' =====================================
+' CAPA 5: AGENT LAYER (MODIFICADOS)
+' =====================================
+package "🤖 Capa de Agentes" {
+    rectangle "**Owner Agent**\n[LangGraph]\n🔧 MODIFICADO\n\n+ SessionManager (Redis)\n+ Structured logging\n+ Metrics" as owner <<modified>>
+    
+    rectangle "**Architect Agent**\n[LangGraph]\n🔧 MODIFICADO\n\n+ SessionManager (Redis)\n+ Structured logging\n+ Metrics" as architect <<modified>>
+    
+    rectangle "**Developer Agent**\n[LangGraph]\n⚪ SIN CAMBIOS" as developer <<existing>>
+}
+
+' =====================================
+' CAPA 6: SERVICIOS EXTERNOS (MODIFICADO)
+' =====================================
+package "🔌 Servicios LLM" {
+    rectangle "**LLM Gateway**\n[FastAPI]\n🔧 MODIFICADO\n\n+ Request ID middleware\n+ Structured logging\n+ Metrics" as llmgateway <<modified>>
+}
+
+' =====================================
+' CAPA 7: DATOS (EXISTENTES)
+' =====================================
+package "💾 Capa de Datos" {
+    database "**PostgreSQL**\n[RDBMS]\n⚪ SIN CAMBIOS\n\n- Sessions metadata\n- User data" as postgres <<existing>>
+    
+    database "**Qdrant**\n[Vector DB]\n⚪ SIN CAMBIOS\n\n- Embeddings\n- Context search" as qdrant <<existing>>
+    
+    database "**MinIO**\n[Object Storage]\n⚪ SIN CAMBIOS\n\n- File artifacts\n- Backups" as minio <<existing>>
+    
+    database "**Redis**\n[Cache/Sessions]\n⭐ NUEVO\n\n- Session state\n- Circuit breaker state\n- Rate limit counters" as redis <<new>>
+}
+
+' =====================================
+' CAPA 8: OBSERVABILIDAD (NUEVA)
+' =====================================
+package "📊 Capa de Observabilidad [NUEVA]" #TECHNOLOGY {
+    rectangle "**Prometheus**\n[Metrics]\n⭐ NUEVO\n\n- Scrape /metrics\n- Time series DB\n- Alerting" as prometheus <<new>>
+    
+    rectangle "**Grafana**\n[Dashboards]\n⭐ NUEVO\n\n- Visualization\n- Dashboards\n- Alerts UI" as grafana <<new>>
+    
+    rectangle "**Backup Service**\n[Python]\n⭐ NUEVO\n\n- Daily backups\n- PostgreSQL dump\n- Qdrant snapshot\n- MinIO sync" as backup <<new>>
+}
+
+' =====================================
+' SERVICIOS EXTERNOS
+' =====================================
+package "☁️ Servicios Externos" {
+    rectangle "**OpenAI API**\n⚪ SIN CAMBIOS" as openai <<existing>>
+    rectangle "**Anthropic API**\n⚪ SIN CAMBIOS" as anthropic <<existing>>
+    rectangle "**Jira Cloud**\n⚪ SIN CAMBIOS" as jira <<existing>>
+    rectangle "**Confluence**\n⚪ SIN CAMBIOS" as confluence <<existing>>
+    rectangle "**GitHub**\n⚪ SIN CAMBIOS" as github <<existing>>
+}
+
+' =====================================
+' SHARED LIBRARIES (NUEVA)
+' =====================================
+package "📚 Librerías Compartidas [NUEVAS]" #TECHNOLOGY {
+    rectangle "**auth.py**\n⭐ NUEVO\n\n- create_token()\n- verify_token()\n- get_current_user()" as authlib <<new>>
+    
+    rectangle "**resilience.py**\n⭐ NUEVO\n\n- ResilientHTTPClient\n- Circuit breaker\n- Retry logic" as resiliencelib <<new>>
+    
+    rectangle "**middleware.py**\n⭐ NUEVO\n\n- add_correlation_id()\n- Request tracking" as middlewarelib <<new>>
+    
+    rectangle "**session_manager.py**\n⭐ NUEVO\n\n- SessionManager\n- Redis operations" as sessionlib <<new>>
+    
+    rectangle "**metrics.py**\n⭐ NUEVO\n\n- setup_metrics()\n- Prometheus client" as metricslib <<new>>
+    
+    rectangle "**logging_config.py**\n🔧 MODIFICADO\n\n+ structlog\n+ JSON output\n+ Sanitization" as logginglib <<modified>>
+}
+
+' =====================================
+' FLUJO DE REQUESTS
+' =====================================
+nginx -[#0000FF,thickness=3]-> kong : HTTPS
+kong -[#0000FF,thickness=3]-> frontend : Auth OK
+kong -[#0000FF,thickness=3]-> restapi : Auth OK
+
+frontend -[#0000FF,thickness=2]-> kong : API Requests\n(with JWT)
+restapi -[#0000FF,thickness=2]-> orchestrator : Session requests
+orchestrator -[#0000FF,thickness=2]-> owner : Create session
+orchestrator -[#0000FF,thickness=2]-> architect : Handoff
+orchestrator -[#0000FF,thickness=2]-> developer : Execute
+orchestrator -[#0000FF,thickness=2]-> mcphub : MCP tools
+
+mcphub -[#0000FF,thickness=2]-> mcpproxy : GitHub MCP
+mcphub -[#00AA00,dashed]-> jira : Atlassian API
+mcphub -[#00AA00,dashed]-> confluence : Atlassian API
+mcpproxy -[#00AA00,dashed]-> github : GitHub API
+
+owner -[#AA0000,dashed]-> llmgateway : LLM requests
+architect -[#AA0000,dashed]-> llmgateway : LLM requests
+developer -[#AA0000,dashed]-> llmgateway : LLM requests
+
+llmgateway -[#AA0000,dashed]-> openai : GPT-4
+llmgateway -[#AA0000,dashed]-> anthropic : Claude
+
+' =====================================
+' CONEXIONES A DATOS
+' =====================================
+orchestrator -[#8B4513]-> postgres : User/Session metadata
+owner -[#8B4513]-> redis : Session state
+architect -[#8B4513]-> redis : Session state
+orchestrator -[#8B4513]-> redis : Session CRUD
+
+restapi -[#8B4513]-> qdrant : Vector search
+orchestrator -[#8B4513]-> minio : File storage
+
+' =====================================
+' OBSERVABILIDAD
+' =====================================
+kong -[#FF00FF,dashed]-> prometheus : /metrics
+restapi -[#FF00FF,dashed]-> prometheus : /metrics
+mcphub -[#FF00FF,dashed]-> prometheus : /metrics
+mcpproxy -[#FF00FF,dashed]-> prometheus : /metrics
+orchestrator -[#FF00FF,dashed]-> prometheus : /metrics
+owner -[#FF00FF,dashed]-> prometheus : /metrics
+architect -[#FF00FF,dashed]-> prometheus : /metrics
+developer -[#FF00FF,dashed]-> prometheus : /metrics
+llmgateway -[#FF00FF,dashed]-> prometheus : /metrics
+
+prometheus -[#FF00FF]-> grafana : Data source
+
+backup -[#8B4513,dashed]-> postgres : Daily dump
+backup -[#8B4513,dashed]-> qdrant : Snapshot
+backup -[#8B4513,dashed]-> minio : Sync to S3
+
+' =====================================
+' SHARED LIBRARIES USAGE
+' =====================================
+restapi ..[#999999]> authlib : uses
+orchestrator ..[#999999]> resiliencelib : uses
+restapi ..[#999999]> middlewarelib : uses
+mcphub ..[#999999]> middlewarelib : uses
+orchestrator ..[#999999]> middlewarelib : uses
+orchestrator ..[#999999]> sessionlib : uses
+owner ..[#999999]> sessionlib : uses
+architect ..[#999999]> sessionlib : uses
+restapi ..[#999999]> metricslib : uses
+mcphub ..[#999999]> metricslib : uses
+orchestrator ..[#999999]> metricslib : uses
+restapi ..[#999999]> logginglib : uses
+
+' =====================================
+' LEYENDA
+' =====================================
+legend right
+    |= Color |= Significado |= Cantidad |
+    |<#90EE90> ⭐ NUEVO </color>| Componente agregado | 11 |
+    |<#FFD700> 🔧 MODIFICADO </color>| Componente actualizado | 8 |
+    |<#E0E0E0> ⚪ SIN CAMBIOS </color>| Sin modificaciones | 8 |
+    
+    **Líneas:**
+    <color:#0000FF>──────</color> Request flow (HTTP)
+    <color:#00AA00>- - - -</color> External APIs
+    <color:#AA0000>- - - -</color> LLM requests
+    <color:#8B4513>──────</color> Database connections
+    <color:#FF00FF>- - - -</color> Metrics/Observability
+    <color:#999999>······</color> Library usage
+endlegend
+
+note bottom of kong
+    **Kong Gateway centraliza:**
+    • Authentication (JWT)
+    • Rate limiting (100 req/min)
+    • Request routing
+    • Correlation ID injection
+    • Metrics collection
+end note
+
+note bottom of redis
+    **Redis almacena:**
+    • Session state (Owner, Architect)
+    • Circuit breaker state
+    • Rate limit counters
+    • Session TTL: 24h
+end note
+
+note bottom of prometheus
+    **Prometheus monitorea:**
+    • Request rate
+    • Latency (P50, P95, P99)
+    • Error rate
+    • Circuit breaker status
+    • Custom business metrics
+end note
+
+@enduml
+

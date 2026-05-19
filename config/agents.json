@@ -1,0 +1,20 @@
+{
+  "architect": {
+    "model": "deepseek-chat",
+    "fallback": ["deepseek-reasoner", "deepseek-coder"],
+    "temperature": 0.2,
+    "max_tokens": 6000
+  },
+  "owner": {
+    "model": "deepseek-chat",
+    "fallback": ["deepseek-reasoner", "deepseek-coder"],
+    "temperature": 0.3,
+    "max_tokens": 6000
+  },
+  "developer": {
+    "model": "deepseek-coder",
+    "fallback": ["deepseek-chat", "deepseek-reasoner"],
+    "temperature": 0.1,
+    "max_tokens": 16000
+  }
+}

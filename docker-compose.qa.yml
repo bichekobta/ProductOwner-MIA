@@ -1,0 +1,374 @@
+# ==========================================
+# QA Environment Overrides
+# Comando: docker-compose -f docker-compose.yml -f docker-compose.qa.yml up -d
+# ==========================================
+# Optimizado para ambiente QA
+# - Debug ports DESACTIVADOS
+# - Recursos intermedios
+# - Logs INFO
+# - Cache moderado (300s)
+# - Retención 7 días
+# - Sin auditoría vault
+
+services:
+  frontend:
+    environment:
+      FRONTEND_NODE_ENV: "production"
+      FRONTEND_DEBUG: "false"
+      NEXT_PUBLIC_DEBUG: "false"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.8'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    healthcheck:
+      interval: 30s
+      start_period: 45s
+
+  rest-api:
+    environment:
+      ENVIRONMENT: "staging"
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  mcp-proxy:
+    environment:
+      LOG_LEVEL: "INFO"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+
+  mcp-hub:
+    environment:
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.8'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+
+  orchestrator:
+    environment:
+      ENVIRONMENT: "staging"
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  architect-agent:
+    environment:
+      ENVIRONMENT: "staging"
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+      ARCHITECT_CHAT_TEMPERATURE: "0.2"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  owner-agent:
+    environment:
+      ENVIRONMENT: "staging"
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '1.0'
+          memory: 512M
+
+  developer-agent:
+    environment:
+      ENVIRONMENT: "staging"
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+      CODEX_APPROVAL_POLICY: "auto"
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '1.0'
+          memory: 512M
+
+  vector-service:
+    environment:
+      ENABLE_DEBUGPY: "false"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  postgres:
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  storage-service:
+    environment:
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  qdrant:
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 1G
+        reservations:
+          cpus: '1.0'
+          memory: 512M
+
+  minio:
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  credentials-vault-service:
+    environment:
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+      VAULT_ENABLE_AUDIT: "false"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  embeddings-service:
+    environment:
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '1.0'
+          memory: 512M
+
+  llm-gateway:
+    environment:
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+      _CORS_ORIGINS: "https://qa.example.com"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  groq-service:
+    environment:
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+      CACHE_TTL_SECONDS: "300"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 256M
+        reservations:
+          cpus: '0.5'
+          memory: 128M
+
+  deepseek-service:
+    environment:
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+      CACHE_TTL_SECONDS: "300"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  gemini-service:
+    environment:
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+      CACHE_TTL_SECONDS: "300"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  anthropic-service:
+    environment:
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+      CACHE_TTL_SECONDS: "300"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  llm-unified-provider:
+    environment:
+      ENVIRONMENT: "staging"
+      LOG_LEVEL: "INFO"
+      ENABLE_DEBUGPY: "false"
+      CACHE_TTL_SECONDS: "300"
+      WORKERS: "4"
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '1.0'
+          memory: 512M
+
+  redis:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+  prometheus:
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=7d'
+      - '--web.enable-lifecycle'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  alertmanager:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+
+  grafana:
+    ports:
+      - "3001:3000"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  kong:
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  node-exporter:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+
+  cadvisor:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
+  docker-healthcheck-exporter:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M

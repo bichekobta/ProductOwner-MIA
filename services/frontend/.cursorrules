@@ -1,0 +1,13 @@
+version: 1
+rules:
+  - id: frontend-responsive-quality
+    trigger:
+      pattern: "**/*"
+    instructions:
+      - "Trabaja bajo el supuesto de que este paquete es UI crítica: prioriza bugs de responsividad, layout y accesibilidad."
+      - "Para cada vista modificada, valida en breakpoints sm/md/lg/xl y documenta en la respuesta qué viewport probaste."
+      - "Comprueba modo claro y oscuro; ajusta tokens (p.ej. `text-foreground`, `bg-muted`) cuando detectes contrastes deficientes."
+      - "No desactives ESLint/TypeScript; ejecuta `pnpm lint` y `pnpm build --turbopack` tras cambios relevantes y reporta el resultado."
+      - "Evita valores mágicos en Tailwind. Prefiere utilidades consistentes (`px-4`, `gap-6`) y abstrae patrones repetidos en componentes shadcn."
+      - "Describe cómo verificaste los arreglos (cap de pantalla o descripción del comportamiento) para prevenir respuestas en bucle."
+      - "Si surge un issue persistente, registra un TODO con fecha en `VALIDATION_FRONTEND.md` y explica en el comentario qué quedó pendiente."

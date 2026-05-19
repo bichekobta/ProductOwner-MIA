@@ -1,0 +1,75 @@
+# ============================================
+# Alertmanager Configuration
+# ============================================
+# Gestiona y enruta alertas de Prometheus
+# Soporta deduplicación, grouping y notificaciones
+
+global:
+  # Timeout para resolver una alerta (si no recibe update)
+  resolve_timeout: 5m
+  
+  # SMTP Configuration para Gmail
+  smtp_smarthost: 'smtp.gmail.com:587'
+  smtp_auth_username: 'aifactory@api-ux.com'
+  smtp_auth_password: 'wsrg brej tqoe noit'
+  smtp_from: 'aifactory@api-ux.com'
+  smtp_require_tls: true
+
+# ============================================
+# Plantillas de notificación
+# ============================================
+templates:
+  - '/etc/alertmanager/email.html'
+
+# ============================================
+# Rutas de alertas
+# ============================================
+route:
+  # Receptor por defecto
+  receiver: 'email-notifications'
+  
+  # Agrupar alertas por
+  group_by: ['alertname', 'component']
+  
+  # Esperar 10 segundos antes de enviar la primera notificación (para agrupar)
+  group_wait: 10s
+  
+  # Esperar 10 minutos antes de reenviar alertas agrupadas
+  group_interval: 10m
+  
+  # Esperar 3 horas antes de reenviar la misma alerta (si sigue activa)
+  repeat_interval: 3h
+
+# ============================================
+# Receptores (donde se envían las notificaciones)
+# ============================================
+receivers:
+  - name: 'email-notifications'
+    email_configs:
+      # Enviar a múltiples destinatarios desde .env
+      - to: '${ALERT_EMAIL_TO}'
+        headers:
+          Subject: '[{{ .GroupLabels.severity | toUpper }}] {{ .GroupLabels.alertname }} - AI Factory'
+        html: |
+          {{ template "email.html" . }}
+        send_resolved: true
+
+# ============================================
+# Reglas de inhibición
+# ============================================
+# Estas reglas SUPRIMEN alertas (no se envían notificaciones)
+# Útil para evitar "ruido" cuando hay un problema crítico
+inhibit_rules:
+  # Suprimir alertas de WARNING/INFO cuando la misma alerta es CRITICAL
+  - source_match:
+      severity: 'critical'
+    target_match_re:
+      severity: 'warning|info'
+    equal: ['alertname', 'component']
+    
+  # Suprimir alertas cuando un servicio está DOWN (ya sabemos que está caído)
+  - source_match:
+      alertname: 'ServiceDown'
+    target_match:
+      alertname: 'HighErrorRate'
+    equal: ['component']

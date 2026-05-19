@@ -1,0 +1,25 @@
+# Testing dependencies for MCP server
+# Install with: pip install -r tests/requirements-test.txt
+
+# Core testing
+pytest>=7.4.0
+pytest-asyncio>=0.21.0
+pytest-cov>=4.1.0
+pytest-xdist>=3.3.1  # For parallel testing
+
+# FastAPI testing
+httpx>=0.24.1
+fastapi[all]>=0.103.0
+
+# Mocking and fixtures
+pytest-mock>=3.11.1
+
+# Code quality
+pytest-flake8>=1.1.1
+pytest-mypy>=0.10.3
+
+# Test reporting
+pytest-html>=3.2.0
+pytest-json-report>=1.5.0
+
+

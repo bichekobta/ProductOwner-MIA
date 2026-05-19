@@ -1,0 +1,523 @@
+groups:
+  - name: ai_factory_alerts
+    interval: 30s
+    rules:
+      # ==========================================
+      # Critical: Service Down
+      # ==========================================
+      - alert: ServiceDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+          description: "{{ $labels.job }} has been unreachable for more than 2 minutes."
+          impact: "Service unavailable - immediate attention required"
+
+      # ==========================================
+      # Critical: High Error Rate
+      # ==========================================
+      - alert: HighErrorRate
+        expr: |
+          (
+            rate(http_requests_total{status=~"5.."}[5m]) 
+            / 
+            rate(http_requests_total[5m])
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          component: application
+        annotations:
+          summary: "High error rate detected on {{ $labels.job }}"
+          description: "{{ $labels.job }} has {{ $value | humanizePercentage }} error rate (threshold: 5%)"
+          impact: "Users may be experiencing errors"
+
+      # ==========================================
+      # Warning: High Latency (p95 > 1s)
+      # ==========================================
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95, 
+            rate(http_request_duration_seconds_bucket[5m])
+          ) > 1
+        for: 5m
+        labels:
+          severity: warning
+          component: performance
+        annotations:
+          summary: "High latency detected on {{ $labels.job }}"
+          description: "{{ $labels.job }} p95 latency is {{ $value }}s (threshold: 1s)"
+          impact: "Slow response times affecting user experience"
+
+      # ==========================================
+      # Critical: Redis Unavailable
+      # ==========================================
+      - alert: RedisDown
+        expr: |
+          up{job="redis"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: cache
+        annotations:
+          summary: "Redis is unavailable"
+          description: "Redis has been down for more than 1 minute"
+          impact: "Session management and caching disabled - affects all services"
+
+      # ==========================================
+      # Critical: PostgreSQL Down
+      # ==========================================
+      - alert: PostgresDown
+        expr: |
+          up{job="postgres"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "PostgreSQL is unavailable"
+          description: "PostgreSQL has been down for more than 1 minute"
+          impact: "Data persistence unavailable - critical system failure"
+
+      # ==========================================
+      # Warning: High Memory Usage
+      # ==========================================
+      - alert: HighMemoryUsage
+        expr: |
+          (
+            container_memory_usage_bytes{name=~"ia-factory-(rest-api|frontend|orchestrator|owner-agent|developer-agent|architect-agent)"} 
+            / 
+            container_spec_memory_limit_bytes{name=~"ia-factory-(rest-api|frontend|orchestrator|owner-agent|developer-agent|architect-agent)"}
+          ) > 0.90
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "High memory usage on {{ $labels.name }}"
+          description: "{{ $labels.name }} is using {{ $value | humanizePercentage }} of available memory"
+          impact: "Container may be killed by OOM killer"
+
+      # ==========================================
+      # Warning: High CPU Usage
+      # ==========================================
+      - alert: HighCPUUsage
+        expr: |
+          rate(container_cpu_usage_seconds_total{name=~"ia-factory-.*"}[5m]) > 0.90
+        for: 10m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "High CPU usage on {{ $labels.name }}"
+          description: "{{ $labels.name }} CPU usage is {{ $value | humanizePercentage }}"
+          impact: "Service performance degradation"
+
+      # ==========================================
+      # Warning: Kong Gateway High Error Rate
+      # ==========================================
+      - alert: KongHighErrorRate
+        expr: |
+          (
+            rate(kong_http_requests_total{code=~"5.."}[5m])
+            /
+            rate(kong_http_requests_total[5m])
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          component: gateway
+        annotations:
+          summary: "Kong Gateway experiencing high error rate"
+          description: "Kong has {{ $value | humanizePercentage }} error rate"
+          impact: "Gateway errors affecting multiple services"
+
+      # ==========================================
+      # Critical: Agent Service Down
+      # ==========================================
+      - alert: AgentServiceDown
+        expr: |
+          up{job=~"owner-agent|developer-agent|architect-agent"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: agents
+        annotations:
+          summary: "Agent {{ $labels.job }} is down"
+          description: "{{ $labels.job }} has been unreachable for more than 2 minutes"
+          impact: "Agent workflows unavailable"
+
+      # ==========================================
+      # Warning: MCP Hub/Proxy Issues
+      # ==========================================
+      - alert: MCPServiceIssues
+        expr: |
+          rate(mcp_requests_total{status="error"}[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          component: mcp
+        annotations:
+          summary: "MCP service {{ $labels.job }} experiencing errors"
+          description: "{{ $labels.job }} has elevated error rate"
+          impact: "Tool calls may be failing"
+
+      # ==========================================
+      # Warning: Orchestrator High Task Queue
+      # ==========================================
+      - alert: OrchestratorHighQueue
+        expr: |
+          orchestrator_tasks_total{status="pending"} > 100
+        for: 10m
+        labels:
+          severity: warning
+          component: orchestrator
+        annotations:
+          summary: "Orchestrator has high pending task queue"
+          description: "{{ $value }} tasks pending for more than 10 minutes"
+          impact: "Task processing delays"
+
+      # ==========================================
+      # Critical: Disk Space Low
+      # ==========================================
+      - alert: DiskSpaceLow
+        expr: |
+          (
+            node_filesystem_avail_bytes{mountpoint="/"}
+            /
+            node_filesystem_size_bytes{mountpoint="/"}
+          ) < 0.10
+        for: 5m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Disk space critically low"
+          description: "Only {{ $value | humanizePercentage }} disk space remaining"
+          impact: "System may become unresponsive or crash"
+
+      # ==========================================
+      # Warning: SSL Certificate Expiring
+      # ==========================================
+      - alert: SSLCertificateExpiringSoon
+        expr: |
+          probe_ssl_earliest_cert_expiry - time() < 86400 * 7
+        for: 1h
+        labels:
+          severity: warning
+          component: security
+        annotations:
+          summary: "SSL certificate expiring soon"
+          description: "Certificate expires in {{ $value | humanizeDuration }}"
+          impact: "Service will become unavailable when certificate expires"
+
+      # ==========================================
+      # Info: High Request Volume
+      # ==========================================
+      - alert: HighRequestVolume
+        expr: |
+          rate(http_requests_total[5m]) > 1000
+        for: 10m
+        labels:
+          severity: info
+          component: traffic
+        annotations:
+          summary: "High request volume on {{ $labels.job }}"
+          description: "{{ $labels.job }} receiving {{ $value }} requests/second"
+          impact: "Monitor for potential capacity issues"
+
+      # ==========================================
+      # DASHBOARD-BASED ALERTS FROM GRAFANA
+      # ==========================================
+      # Extracted from actual dashboard thresholds
+
+      # ==========================================
+      # API Performance Dashboard Alerts
+      # ==========================================
+      - alert: APIResponseTimeWarning
+        expr: |
+          (sum(rate(http_request_duration_seconds_sum[5m])) / sum(rate(http_request_duration_seconds_count[5m]))) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          component: api
+          dashboard: "api-performance"
+        annotations:
+          summary: "API average response time is high (threshold: 100ms)"
+          description: "Current avg response time: {{ $value | humanizeDuration }}"
+          impact: "Slow API responses affecting user experience"
+
+      - alert: APIResponseTimeCritical
+        expr: |
+          (sum(rate(http_request_duration_seconds_sum[5m])) / sum(rate(http_request_duration_seconds_count[5m]))) > 0.5
+        for: 2m
+        labels:
+          severity: critical
+          component: api
+          dashboard: "api-performance"
+        annotations:
+          summary: "API response time is critical (threshold: 500ms)"
+          description: "Current avg response time: {{ $value | humanizeDuration }}"
+          impact: "API is extremely slow, users cannot work"
+
+      # ==========================================
+      # Agent Workload Dashboard Alerts
+      # ==========================================
+      - alert: AgentCPUHigh
+        expr: |
+          sum by (container_label_com_docker_compose_service) (rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_service=~"architect-agent|developer-agent|owner-agent"}[5m])) * 100 > 50
+        for: 5m
+        labels:
+          severity: warning
+          component: agents
+          dashboard: "agent-workload"
+        annotations:
+          summary: "Agent {{ $labels.container_label_com_docker_compose_service }} CPU is high (threshold: 50%)"
+          description: "CPU usage: {{ $value | humanizePercentage }}"
+          impact: "Agent performance may be degraded"
+
+      - alert: AgentCPUCritical
+        expr: |
+          sum by (container_label_com_docker_compose_service) (rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_service=~"architect-agent|developer-agent|owner-agent"}[5m])) * 100 > 80
+        for: 5m
+        labels:
+          severity: critical
+          component: agents
+          dashboard: "agent-workload"
+        annotations:
+          summary: "Agent {{ $labels.container_label_com_docker_compose_service }} CPU is critical (threshold: 80%)"
+          description: "CPU usage: {{ $value | humanizePercentage }}"
+          impact: "Agent may become unresponsive"
+
+      - alert: AgentMemoryWarning
+        expr: |
+          sum by (container_label_com_docker_compose_service) (container_memory_usage_bytes{container_label_com_docker_compose_service=~"architect-agent|developer-agent|owner-agent"}) / 1024 / 1024 > 400
+        for: 5m
+        labels:
+          severity: warning
+          component: agents
+          dashboard: "agent-workload"
+        annotations:
+          summary: "Agent {{ $labels.container_label_com_docker_compose_service }} memory is high (threshold: 400MB)"
+          description: "Memory usage: {{ $value | humanize }}MB"
+          impact: "Monitor memory for potential leaks"
+
+      - alert: AgentMemoryCritical
+        expr: |
+          sum by (container_label_com_docker_compose_service) (container_memory_usage_bytes{container_label_com_docker_compose_service=~"architect-agent|developer-agent|owner-agent"}) / 1024 / 1024 > 600
+        for: 5m
+        labels:
+          severity: critical
+          component: agents
+          dashboard: "agent-workload"
+        annotations:
+          summary: "Agent {{ $labels.container_label_com_docker_compose_service }} memory is critical (threshold: 600MB)"
+          description: "Memory usage: {{ $value | humanize }}MB"
+          impact: "Agent may crash due to OOM"
+
+      # ==========================================
+      # System Resources Dashboard Alerts
+      # ==========================================
+      - alert: HostCPUWarning
+        expr: |
+          100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 60
+        for: 10m
+        labels:
+          severity: warning
+          component: infrastructure
+          dashboard: "system-resources"
+        annotations:
+          summary: "Host CPU usage is high (threshold: 60%)"
+          description: "CPU usage: {{ $value | humanizePercentage }}"
+          impact: "System performance may be affected"
+
+      - alert: HostCPUCritical
+        expr: |
+          100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 5m
+        labels:
+          severity: critical
+          component: infrastructure
+          dashboard: "system-resources"
+        annotations:
+          summary: "Host CPU usage is critical (threshold: 80%)"
+          description: "CPU usage: {{ $value | humanizePercentage }}"
+          impact: "System is under extreme load"
+
+      - alert: HostMemoryWarning
+        expr: |
+          (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 70
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+          dashboard: "system-resources"
+        annotations:
+          summary: "Host memory usage is high (threshold: 70%)"
+          description: "Memory usage: {{ $value | humanizePercentage }}"
+          impact: "System may become slow"
+
+      - alert: HostMemoryCritical
+        expr: |
+          (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+        for: 5m
+        labels:
+          severity: critical
+          component: infrastructure
+          dashboard: "system-resources"
+        annotations:
+          summary: "Host memory usage is critical (threshold: 85%)"
+          description: "Memory usage: {{ $value | humanizePercentage }}"
+          impact: "System may crash"
+
+      # ==========================================
+      # Token Metrics Dashboard Alerts
+      # ==========================================
+      - alert: CostAnomalyDetected
+        expr: |
+          rate(llm_cost_total[1h]) > 5
+        for: 5m
+        labels:
+          severity: warning
+          component: cost
+          dashboard: "token-metrics"
+        annotations:
+          summary: "Cost anomaly detected (threshold: 5 USD/hr)"
+          description: "Current burn rate: {{ $value }}USD/hour"
+          impact: "Unexpected high costs - check for infinite loops or misconfiguration"
+
+      # ==========================================
+      # MCP Services Dashboard Alerts
+      # ==========================================
+      - alert: MCPConcurrentRequestsHigh
+        expr: |
+          sum(mcp_concurrent_requests) > 200
+        for: 5m
+        labels:
+          severity: warning
+          component: mcp
+          dashboard: "mcp-services"
+        annotations:
+          summary: "MCP concurrent requests are high (threshold: 200)"
+          description: "Concurrent requests: {{ $value }}"
+          impact: "MCP may become saturated"
+
+      - alert: MCPConcurrentRequestsCritical
+        expr: |
+          sum(mcp_concurrent_requests) > 400
+        for: 2m
+        labels:
+          severity: critical
+          component: mcp
+          dashboard: "mcp-services"
+        annotations:
+          summary: "MCP concurrent requests are critical (threshold: 400)"
+          description: "Concurrent requests: {{ $value }}"
+          impact: "MCP is saturated, requests may be dropped"
+
+      - alert: MCPPluginUnavailable
+        expr: |
+          count(mcp_plugin_availability) < count(mcp_plugin_availability offset 5m)
+        for: 2m
+        labels:
+          severity: critical
+          component: mcp
+          dashboard: "mcp-services"
+        annotations:
+          summary: "One or more MCP plugins became unavailable"
+          description: "Available plugins: {{ $value }}"
+          impact: "Some tools may not be accessible"
+
+      # ==========================================
+      # FRONTEND SPECIFIC ALERTS (Next.js)
+      # ==========================================
+      
+      # Critical: Frontend Down - Detectado cuando contenedor se detiene
+      - alert: FrontendDown
+        expr: |
+          absent(container_memory_usage_bytes{name="ia-factory-frontend"})
+          or
+          (time() - container_last_seen{name="ia-factory-frontend"}) > 60
+        for: 1m
+        labels:
+          severity: critical
+          component: frontend
+        annotations:
+          summary: "Frontend is DOWN"
+          description: "Frontend container has not reported metrics in over 1 minute"
+          impact: "Users cannot access the application"
+
+      # Critical: Frontend Unhealthy (Healthcheck Failed)
+      - alert: FrontendUnhealthy
+        expr: |
+          container_health_status{container_name="ia-factory-frontend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: frontend
+        annotations:
+          summary: "Frontend Healthcheck FAILED"
+          description: "Frontend container is running but healthcheck is failing - application may be unresponsive"
+          impact: "Frontend application is unhealthy, users may experience errors or inability to access"
+
+      # Warning: Frontend High Memory (>375MB of 512MB)
+      - alert: FrontendHighMemory
+        expr: |
+          (container_memory_usage_bytes{name="ia-factory-frontend"} / 512000000) > 0.73
+        for: 5m
+        labels:
+          severity: warning
+          component: frontend
+        annotations:
+          summary: "Frontend memory usage is high ({{ $value | humanizePercentage }})"
+          description: "Using {{ $value | humanizePercentage }} of 512MB limit"
+          impact: "Risk of OOM crash - check for memory leaks"
+
+      # Warning: Frontend High CPU (>75%)
+      - alert: FrontendHighCPU
+        expr: rate(container_cpu_usage_seconds_total{name="ia-factory-frontend"}[5m]) > 0.75
+        for: 10m
+        labels:
+          severity: warning
+          component: frontend
+        annotations:
+          summary: "Frontend CPU usage is high"
+          description: "CPU usage: {{ $value | humanizePercentage }}"
+          impact: "Page rendering may be slow"
+
+      # Warning: Frontend Response Time High (>300ms)
+      - alert: FrontendResponseTimeSlow
+        expr: |
+          histogram_quantile(0.95, rate(http_request_duration_seconds_bucket{job="frontend"}[5m])) > 0.3
+        for: 5m
+        labels:
+          severity: warning
+          component: frontend
+        annotations:
+          summary: "Frontend pages are loading slow"
+          description: "p95 response time: {{ $value | humanizeDuration }}"
+          impact: "Poor user experience"
+
+      # Critical: Frontend Errors (>2% 4xx/5xx)
+      - alert: FrontendErrors
+        expr: |
+          (
+            rate(http_requests_total{job="frontend",status=~"4.."}[5m])
+            +
+            rate(http_requests_total{job="frontend",status=~"5.."}[5m])
+          )
+          /
+          rate(http_requests_total{job="frontend"}[5m])
+          > 0.02
+        for: 3m
+        labels:
+          severity: critical
+          component: frontend
+        annotations:
+          summary: "Frontend error rate is high (>2%)"
+          description: "{{ $value | humanizePercentage }} of requests are failing"
+          impact: "Users see error pages"
+

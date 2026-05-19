@@ -1,0 +1,12 @@
+# Docker Benchmark & Functional Testing Requirements
+
+# Docker SDK
+docker>=6.1.0
+
+# HTTP requests
+requests>=2.31.0
+
+# Optional: Advanced reporting
+# jinja2>=3.1.0  # For HTML templating
+# matplotlib>=3.7.0  # For charts
+# pandas>=2.0.0  # For data analysis

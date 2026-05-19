@@ -1,0 +1,326 @@
+@startuml AI-Factory Complete Workflow Sequence
+!define LIGHTORANGE #FFE5CC
+!define LIGHTBLUE #CCE5FF
+!define LIGHTGREEN #CCFFCC
+!define LIGHTPURPLE #E5CCFF
+
+skinparam sequence {
+    ParticipantBackgroundColor<<frontend>> LIGHTORANGE
+    ParticipantBackgroundColor<<api>> LIGHTBLUE
+    ParticipantBackgroundColor<<orchestration>> LIGHTGREEN
+    ParticipantBackgroundColor<<agent>> LIGHTPURPLE
+    ParticipantBackgroundColor<<data>> White
+    ParticipantBackgroundColor<<external>> LightGray
+}
+
+title AI Factory - Complete Workflow Sequence Diagram\n(From User Request to Code Implementation)
+
+actor "User" as user
+participant "Frontend\n:3000" as frontend <<frontend>>
+participant "REST API\n:8000" as rest_api <<api>>
+participant "Orchestrator\n:8100" as orchestrator <<orchestration>>
+participant "MCP Hub\n:8001" as mcp_hub <<api>>
+participant "Storage Service\n:8206" as storage <<data>>
+participant "Owner Agent\n:8201" as owner <<agent>>
+participant "Architect Agent\n:8200" as architect <<agent>>
+participant "Developer Agent\n:8202" as developer <<agent>>
+participant "Embeddings Service\n:8210" as embeddings <<data>>
+participant "Vector Service\n:8205" as vector <<data>>
+participant "LLM Gateway\n:8082" as llm_gateway <<data>>
+participant "PostgreSQL\n:5432" as postgres <<data>>
+participant "Qdrant\n:6333" as qdrant <<data>>
+participant "MinIO\n:9000" as minio <<data>>
+participant "Jira API" as jira <<external>>
+participant "Confluence API" as confluence <<external>>
+participant "GitHub API" as github <<external>>
+
+' ============================================================================
+' PHASE 0: PROJECT INITIALIZATION
+' ============================================================================
+group Phase 0: Project Initialization
+    user -> frontend : Create new project
+    frontend -> rest_api : POST /v1/sessions
+    rest_api -> orchestrator : POST /v1/sessions
+    
+    orchestrator -> storage : POST /v1/projects\n{name, created_by}
+    storage -> postgres : INSERT INTO projects
+    postgres --> storage : project_id
+    storage -> minio : Create bucket\nproj-{project_id}
+    minio --> storage : Bucket created
+    storage --> orchestrator : project created
+    
+    orchestrator -> storage : POST /v1/project-sessions\n{session_id, project_id, phase: "owner"}
+    storage -> postgres : INSERT INTO project_sessions
+    postgres --> storage : session created
+    storage --> orchestrator : session_id
+    
+    orchestrator --> rest_api : {session_id, status: "active"}
+    rest_api --> frontend : Session created
+    frontend --> user : Ready to chat with Owner
+end
+
+' ============================================================================
+' PHASE 1: OWNER AGENT - REQUIREMENTS GATHERING
+' ============================================================================
+group Phase 1: Owner Agent - Requirements Gathering
+    
+    note over user, owner : **Owner Agent Phase: Conversational Interview**
+    
+    user -> frontend : Send message:\n"Necesito un e-commerce de deportes"
+    frontend -> rest_api : POST /v1/owner/conversation\n{session_id, message}
+    rest_api -> owner : POST /v1/conversation
+    
+    owner -> storage : Create conversation
+    storage -> postgres : INSERT INTO conversations\n(agent: 'owner')
+    postgres --> storage : conversation_id
+    
+    owner -> storage : Save user message
+    storage -> postgres : INSERT INTO messages\n(role: 'user', content)
+    postgres --> storage : message saved
+    
+    ' RAG Pipeline (if documents uploaded)
+    opt If documents uploaded
+        owner -> embeddings : POST /v1/embeddings/batch\n{texts: chunks}
+        embeddings --> owner : embeddings[]
+        
+        owner -> vector : POST /v1/vectors\n{vectors, payloads}
+        vector -> qdrant : Upsert points
+        qdrant --> vector : Indexed
+        vector --> owner : Vectors stored
+    end
+    
+    ' Generate response
+    owner -> llm_gateway : POST /chat/completions\n{model: "gemini-2.5-flash"}
+    llm_gateway -> gemini_service : Route to Gemini
+    gemini_service -> google_cloud : Gemini API call
+    google_cloud --> gemini_service : AI response
+    gemini_service --> llm_gateway : Response
+    llm_gateway --> owner : AI response
+    
+    owner -> storage : Save assistant message
+    storage -> postgres : INSERT INTO messages\n(role: 'agent')
+    postgres --> storage : message saved
+    
+    owner --> rest_api : {messages: ["¿Cuál es el objetivo?"]}
+    rest_api --> frontend : Owner response
+    frontend --> user : Display: "¿Cuál es el objetivo?"
+    
+    ' Multiple conversation turns...
+    note over user, owner : ... Multiple conversation turns ...\n(5-10 exchanges to gather all requirements)
+    
+    ' User finalizes
+    user -> frontend : "Finalizar, pasar al arquitecto"
+    frontend -> rest_api : POST /v1/owner/conversation\n{message: "finalizar"}
+    rest_api -> owner : POST /v1/conversation
+    
+    ' Generate structured summary
+    owner -> llm_gateway : Generate summary\n(overview, requirements, constraints)
+    llm_gateway --> owner : Structured summary
+    
+    ' Create Jira artifacts via MCP
+    owner -> orchestrator : MCP call: create_epic
+    orchestrator -> mcp_hub : POST /mcp/tools/call\n{tool: "jira_create_epic"}
+    mcp_hub -> jira : POST /rest/api/3/issue
+    jira --> mcp_hub : Epic created
+    mcp_hub --> orchestrator : Epic KEY
+    
+    owner -> orchestrator : MCP call: create_tasks (user stories)
+    orchestrator -> mcp_hub : POST /mcp/tools/call\n{tool: "jira_batch_create_issues"}
+    mcp_hub -> jira : Batch create stories
+    jira --> mcp_hub : Stories created
+    mcp_hub --> orchestrator : Story KEYs
+    
+    ' Document in Confluence
+    owner -> orchestrator : MCP call: create_confluence_page
+    orchestrator -> mcp_hub : POST /mcp/tools/call\n{tool: "confluence_create_page"}
+    mcp_hub -> confluence : POST /rest/api/content
+    confluence --> mcp_hub : Page created
+    mcp_hub --> orchestrator : Page URL
+    
+    owner --> rest_api : {handoff_ready: true,\nnext_agent: "architect",\ndeliverables: {...}}
+    rest_api --> frontend : Owner completed
+    frontend --> user : Requirements captured!\nHandoff to Architect
+end
+
+' ============================================================================
+' PHASE 2: ARCHITECT AGENT - TECHNICAL DESIGN
+' ============================================================================
+group Phase 2: Architect Agent - Technical Design
+    
+    note over user, architect : **Architect Agent Phase: Architecture Design**
+    
+    ' Orchestrator initiates handoff
+    orchestrator -> storage : Update session phase
+    storage -> postgres : UPDATE project_sessions\nSET current_phase = 'architect'
+    postgres --> storage : Updated
+    
+    user -> frontend : Send message to Architect:\n"Hola arquitecto"
+    frontend -> rest_api : POST /v1/architect/execute
+    rest_api -> architect : POST /v1/execute
+    
+    ' Architect retrieves context from Owner
+    architect -> storage : GET /v1/conversations/{owner_session}
+    storage -> postgres : SELECT messages
+    postgres --> storage : conversation history
+    storage --> architect : Owner's deliverables
+    
+    ' Conversational design
+    architect -> llm_gateway : POST /chat/completions\n{context: owner_deliverables}
+    llm_gateway --> architect : Initial greeting +\narchitecture questions
+    
+    architect --> rest_api : {messages: ["Hola, revisé los requisitos..."]}
+    rest_api --> frontend : Architect response
+    frontend --> user : Architecture conversation
+    
+    ' Multiple design discussions...
+    note over user, architect : ... Multiple design exchanges ...\n(Stack, scalability, security, integrations)
+    
+    user -> frontend : "Genera el documento final"
+    frontend -> rest_api : POST /v1/architect/execute
+    rest_api -> architect : POST /v1/execute
+    
+    ' Generate architecture document
+    architect -> llm_gateway : Generate architecture MD\n(comprehensive document)
+    llm_gateway --> architect : Architecture document
+    
+    ' Store in PostgreSQL
+    architect -> postgres : INSERT INTO documents\n{title, doc_type}
+    postgres --> architect : document_id
+    
+    ' Store in MinIO
+    architect -> minio : PUT /proj-{id}/docs/arch.md
+    minio --> architect : Stored with version_id
+    
+    architect -> postgres : INSERT INTO document_versions
+    postgres --> architect : version_id
+    
+    ' Vectorize and store in Qdrant
+    architect -> embeddings : POST /v1/embeddings/batch\n{chunks}
+    embeddings --> architect : embeddings[]
+    
+    architect -> qdrant : Upsert vectors with payload
+    qdrant --> architect : Indexed
+    
+    ' Publish to Confluence
+    architect -> orchestrator : MCP call: create_confluence_page
+    orchestrator -> mcp_hub : POST /mcp/tools/call\n{tool: "confluence_create_page",\ncontent: architecture_md}
+    mcp_hub -> confluence : POST /rest/api/content
+    confluence --> mcp_hub : Page created
+    mcp_hub --> orchestrator : Page URL
+    
+    architect --> rest_api : {handoff_ready: true,\nnext_agent: "developer",\ndocument_url}
+    rest_api --> frontend : Architecture completed!
+    frontend --> user : Document published:\n{confluence_url}
+end
+
+' ============================================================================
+' PHASE 3: DEVELOPER AGENT - CODE IMPLEMENTATION
+' ============================================================================
+group Phase 3: Developer Agent - Code Implementation
+    
+    note over user, developer : **Developer Agent Phase: Code Generation**
+    
+    ' Orchestrator initiates handoff
+    orchestrator -> storage : Update session phase
+    storage -> postgres : UPDATE project_sessions\nSET current_phase = 'developer'
+    postgres --> storage : Updated
+    
+    user -> frontend : Send task to Developer:\n"Implementa endpoint de login"
+    frontend -> rest_api : POST /v1/developer/run
+    rest_api -> developer : POST /v1/run\n{goal, constraints}
+    
+    ' RAG: Retrieve context from Qdrant
+    developer -> embeddings : POST /v1/embeddings\n{input: goal}
+    embeddings --> developer : query_embedding
+    
+    developer -> qdrant : Search vectors\n{vector, limit: 5}
+    qdrant --> developer : Relevant context chunks
+    
+    note over developer : Context includes:\n- Owner requirements\n- Architect design\n- Project conventions
+    
+    ' Execute Codex via MCP
+    developer -> orchestrator : MCP call: codex_exec
+    orchestrator -> mcp_hub : POST /mcp/tools/call\n{tool: "codex",\ngoal + context}
+    
+    note over mcp_hub : Codex CLI executes:\n1. Analyzes codebase\n2. Plans implementation\n3. Generates code\n4. Writes to workspace
+    
+    mcp_hub --> orchestrator : {success, files_modified}
+    orchestrator --> developer : Codex result
+    
+    ' Save artifacts
+    developer -> storage : POST /v1/documents\n{title: "Implementation artifacts"}
+    storage --> developer : artifact_id
+    
+    ' Optional: Create GitHub PR
+    opt Create GitHub PR
+        developer -> orchestrator : MCP call: github_create_pr
+        orchestrator -> mcp_hub : POST /mcp/tools/call\n{tool: "github_create_pr"}
+        mcp_hub -> github : POST /repos/{owner}/{repo}/pulls
+        github --> mcp_hub : PR created
+        mcp_hub --> orchestrator : PR URL
+        orchestrator --> developer : PR URL
+    end
+    
+    developer --> rest_api : {success: true,\nartifacts,\npr_url}
+    rest_api --> frontend : Implementation completed!
+    frontend --> user : Code generated!\nPR: {github_pr_url}
+end
+
+' ============================================================================
+' CONTINUOUS: SSE STREAMING
+' ============================================================================
+group Continuous: Real-time Updates (SSE)
+    
+    note over frontend, orchestrator : **Parallel SSE Connection**\n(Active during all phases)
+    
+    frontend -> rest_api : GET /v1/orchestrator/stream?session_id
+    rest_api -> orchestrator : GET /v1/orchestrator/stream
+    
+    loop Continuous events
+        orchestrator --> rest_api : SSE: event: agent_thinking
+        rest_api --> frontend : event: agent_thinking
+        
+        orchestrator --> rest_api : SSE: event: tool_execution
+        rest_api --> frontend : event: tool_execution
+        
+        orchestrator --> rest_api : SSE: event: message_chunk
+        rest_api --> frontend : event: message_chunk
+        
+        orchestrator --> rest_api : SSE: event: phase_transition
+        rest_api --> frontend : event: phase_transition
+    end
+end
+
+' ============================================================================
+' LEGEND
+' ============================================================================
+legend right
+    **Service Ports**
+    Frontend: 3000
+    REST API: 8000
+    MCP Hub: 8001
+    Orchestrator: 8100
+    Owner Agent: 8201
+    Architect Agent: 8200
+    Developer Agent: 8202
+    LLM Gateway: 8082
+    Vector Service: 8205
+    Storage Service: 8206
+    Embeddings Service: 8210
+    
+    **Complete Flow Duration**
+    Owner Phase: 10-15 min
+    Architect Phase: 15-20 min
+    Developer Phase: 10-15 min
+    **Total: ~40-50 minutes**
+    
+    **Artifacts Generated**
+    1. Jira Epic + Stories
+    2. Confluence Requirements Doc
+    3. Confluence Architecture Doc
+    4. Code Implementation
+    5. GitHub Pull Request
+endlegend
+
+@enduml
+

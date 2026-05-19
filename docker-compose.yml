@@ -1,0 +1,1439 @@
+services:
+  # === NGINX REVERSE PROXY ===
+  nginx-proxy:
+    image: nginx:alpine
+    container_name: ia-factory-nginx-proxy
+    restart: unless-stopped
+    profiles:
+      - internal-proxy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./config/nginx-reverse-proxy.conf:/etc/nginx/nginx.conf:ro
+      - ./config/ssl:/etc/nginx/ssl:ro
+    depends_on:
+      frontend:
+        condition: service_healthy
+      rest-api:
+        condition: service_healthy
+    networks:
+      ia-factory-network:
+        aliases:
+          - nginx-proxy
+    healthcheck:
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider --timeout=10 http://localhost/health || exit 1" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: services/frontend/Dockerfile
+      target: ${FRONTEND_TARGET:-runner}  # runner=prod, dev=development
+      args:
+        NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-http://localhost:8000}"
+        NEXT_PUBLIC_REST_API_URL: "${NEXT_PUBLIC_REST_API_URL:-http://localhost:8000}"
+        NEXT_PUBLIC_USE_MOCK: "false"
+        NEXT_PUBLIC_DEBUG: "${FRONTEND_DEBUG:-false}"
+    container_name: ia-factory-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+      # 🔒 Debug port removed in production for security
+      # - "9229:9229" # Uncomment only for local debugging
+    environment:
+      NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-http://localhost:8000}"
+      NEXT_PUBLIC_REST_API_URL: "${NEXT_PUBLIC_REST_API_URL:-http://localhost:8000}"
+      NEXT_PUBLIC_USE_MOCK: "false"
+      NEXT_PUBLIC_DEBUG: "${FRONTEND_DEBUG:-false}"
+      NODE_ENV: "${FRONTEND_NODE_ENV:-production}"
+      # volumes:
+      # 🐛 Mount source code for hot-reload in dev mode (only in development)
+      # Uncomment these lines only if FRONTEND_VOLUME_MODE=rw in .env
+      # - ./services/frontend/src:/app/services/frontend/src:rw
+      # - ./services/frontend/public:/app/services/frontend/public:rw
+    # 🔒 Security hardening
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE  # Required for binding to port 3000
+    read_only: false  # Next.js needs write access to .next cache
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=100m
+    # 🔒 Restricciones adicionales de seguridad
+    sysctls:
+      - net.ipv4.ip_forward=0
+      - net.ipv4.conf.all.send_redirects=0
+    depends_on:
+      - rest-api
+    networks:
+      ia-factory-network:
+        aliases:
+          - llm-gateway
+    healthcheck:
+      test: [ "CMD-SHELL", "http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= wget --no-verbose --tries=1 --spider --timeout=10 http://$(hostname -i):3000/ || exit 1" ]
+      interval: 30s
+      timeout: 15s
+      start_period: ${FRONTEND_START_PERIOD:-60s}
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: ${FRONTEND_MEMORY_LIMIT:-512M}
+          pids: 100  # Limitar procesos para prevenir fork bombs
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  rest-api:
+    build:
+      context: .
+      dockerfile: services/core/api-layer/rest-api/Dockerfile
+    container_name: ia-factory-rest-api
+    environment:
+      # 🔐 VAULT CONFIGURATION
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      VAULT_SERVICE_URL: ${VAULT_SERVICE_URL:-http://credentials-vault-service:8210}
+      VAULT_ENABLED: ${VAULT_ENABLED:-true}
+      # FALLBACK ENV VARS (only if Vault is unavailable)
+      JWT_SECRET: ${JWT_SECRET:-}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-}
+      # SERVICE URLS
+      ORCHESTRATOR_URL: "http://orchestrator:8100"
+      STORAGE_SERVICE_URL: "http://storage-service:8206"
+      OWNER_AGENT_URL: "http://owner-agent:8201"
+      ARCHITECT_AGENT_URL: "http://architect-agent:8200"
+      DEVELOPER_AGENT_URL: "http://developer-agent:8202"
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+      # Document Processing
+      QDRANT_URL: "http://qdrant:6333"
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-768}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5684"
+    ports:
+      - "8000:8000"
+      - "5684:5684" # 🐛 Debug port
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8000, timeout=2); conn.request('GET', '/healthz'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    networks:
+      - ia-factory-network
+    depends_on:
+      - orchestrator
+      - owner-agent
+      - architect-agent
+      - developer-agent
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+
+  mcp-proxy:
+    build:
+      context: .
+      dockerfile: services/core/api-layer/mcp-proxy/Dockerfile
+    container_name: ia-factory-mcp-proxy
+    environment:
+      # 🔐 VAULT CONFIGURATION
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      VAULT_SERVICE_URL: ${VAULT_SERVICE_URL:-http://credentials-vault-service:8210}
+      VAULT_ENABLED: ${VAULT_ENABLED:-true}
+      # FALLBACK: Use env vars if Vault is unavailable
+      GITHUB_PERSONAL_ACCESS_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_READ_ONLY: ${GITHUB_MCP_READ_ONLY:-0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8002:8002"
+    networks:
+      - ia-factory-network
+    depends_on:
+      credentials-vault-service:
+        condition: service_healthy
+    healthcheck:
+      # ✅ Mejorado: Verifica que mcp-proxy esté listo Y que las herramientas estén cargadas
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8002, timeout=2); conn.request('GET', '/diagnostics'); resp = conn.getresponse(); exit(0 if resp.status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s  # ⏱️ Aumentado a 30s para que GitHub MCP se inicialice completamente
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    restart: unless-stopped
+
+  mcp-hub:
+    build:
+      context: .
+      dockerfile: services/core/api-layer/mcp-server/Dockerfile
+    command: [ "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001" ]
+    container_name: ia-factory-mcp-hub
+    environment:
+      # 🔐 VAULT CONFIGURATION
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      VAULT_SERVICE_URL: ${VAULT_SERVICE_URL:-http://credentials-vault-service:8210}
+      VAULT_ENABLED: ${VAULT_ENABLED:-true}
+      # FALLBACK: Use env vars if Vault is unavailable
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_READ_ONLY: "0"
+      ATLASSIAN_API_TOKEN: ${ATLASSIAN_API_TOKEN:-}
+      # Atlassian Configuration (opcional si se usa vault)
+      CONFLUENCE_URL: ${CONFLUENCE_URL:-}
+      JIRA_URL: ${JIRA_URL:-}
+      ATLASSIAN_USERNAME: ${ATLASSIAN_USERNAME:-}
+      # ⚙️ Fase 1: MCP-Proxy ahora se llama vía Kong (rate limiting, retry, correlation ID)
+      GITHUB_MCP_URL: "http://kong:8080/mcp-proxy"
+      # Logging
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5687"
+    ports:
+      - "8001:8001"
+      - "5687:5687" # 🐛 Debug port
+    depends_on:
+      mcp-proxy:
+        condition: service_healthy  # ✅ Espera a que mcp-proxy esté saludable
+      kong:
+        condition: service_started
+    healthcheck:
+      # ✅ Mejorado: Verifica que mcp-hub esté listo
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8001, timeout=2); conn.request('GET', '/mcp/tools'); resp = conn.getresponse(); exit(0 if resp.status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 25s  # ⏱️ Aumentado a 25s para que se conecte a mcp-proxy sin prisa
+    networks:
+      - ia-factory-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    restart: unless-stopped
+
+  orchestrator:
+    build:
+      context: .
+      dockerfile: services/core/orchestration/orchestrator/Dockerfile
+    container_name: ia-factory-orchestrator
+    environment:
+      # 🔐 VAULT CONFIGURATION
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      VAULT_SERVICE_URL: ${VAULT_SERVICE_URL:-http://credentials-vault-service:8210}
+      VAULT_ENABLED: ${VAULT_ENABLED:-true}
+      # FALLBACK: Use env vars if Vault is unavailable
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ATLASSIAN_API_TOKEN: ${ATLASSIAN_API_TOKEN:-}
+      # Service URLs
+      VECTOR_SERVICE_URL: "http://vector-service:8205"
+      STORAGE_SERVICE_URL: "http://storage-service:8206"
+      MCP_HUB_URL: "http://mcp-hub:8001"
+      LLM_GATEWAY_URL: "http://llm-gateway:8000" # Internal Docker network
+      CONFIG_ROOT: "/app/config"
+      DEFAULT_CONFIG_FILE: "agents.json"
+      # Atlassian Configuration (for session context)
+      CONFLUENCE_URL: ${CONFLUENCE_URL:-}
+      CONFLUENCE_SPACE_KEY: ${CONFLUENCE_SPACE_KEY:-}
+      JIRA_URL: ${JIRA_URL:-}
+      JIRA_PROJECT_KEY: ${JIRA_PROJECT_KEY:-}
+      ATLASSIAN_USERNAME: ${ATLASSIAN_USERNAME:-}
+      BITBUCKET_WORKSPACE: ${BITBUCKET_WORKSPACE:-}
+      # Embeddings Configuration (for message vectorization)
+      QDRANT_URL: "http://qdrant:6333"
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-768}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5678"
+    ports:
+      - "8100:8100"
+      - "5678:5678" # 🐛 Debug port
+    volumes:
+      - ./config:/app/config:ro
+    depends_on:
+      - vector-service
+      - storage-service
+      - mcp-hub
+      - postgres
+      - llm-gateway
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8100, timeout=2); conn.request('GET', '/healthz'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    networks:
+      - ia-factory-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+
+  architect-agent:
+    build:
+      context: .
+      dockerfile: services/core/agent-layer/architect-agent/Dockerfile
+    container_name: ia-factory-architect-agent
+    environment:
+      # 🔐 VAULT CONFIGURATION
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      VAULT_SERVICE_URL: ${VAULT_SERVICE_URL:-http://credentials-vault-service:8210}
+      VAULT_ENABLED: ${VAULT_ENABLED:-true}
+      # FALLBACK: Use env vars if Vault is unavailable
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      # Service URLs
+      LLM_GATEWAY_URL: "http://llm-gateway:8000"
+      EMBEDDINGS_SERVICE_URL: "http://embeddings-service:8210"
+      # Database
+      ARCHITECT_DATABASE_URL: ${ARCHITECT_DATABASE_URL:-postgresql://postgres:${POSTGRES_PASSWORD:-password}@postgres:5432/ai_factory}
+      DATABASE_URL: ${ARCHITECT_DATABASE_URL:-postgresql://postgres:${POSTGRES_PASSWORD:-password}@postgres:5432/ai_factory}
+      # Qdrant
+      ARCHITECT_QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
+      QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
+      ARCHITECT_QDRANT_COLLECTION: ${ARCHITECT_QDRANT_COLLECTION:-architect_docs}
+      QDRANT_COLLECTION: ${ARCHITECT_QDRANT_COLLECTION:-architect_docs}
+      ARCHITECT_QDRANT_VECTOR_NAME: ${ARCHITECT_QDRANT_VECTOR_NAME:-architect-doc}
+      # MinIO
+      ARCHITECT_MINIO_ENDPOINT: ${MINIO_ENDPOINT:-minio:9000}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-minio:9000}
+      ARCHITECT_MINIO_SECURE: ${MINIO_SECURE:-false}
+      MINIO_SECURE: ${MINIO_SECURE:-false}
+      ARCHITECT_MINIO_BUCKET: ${ARCHITECT_MINIO_BUCKET:-architect-designs}
+      ARCHITECT_MINIO_PREFIX: ${ARCHITECT_MINIO_PREFIX:-designs}
+      # LLM Configuration
+      # Note: Model name should be without provider prefix (e.g., "deepseek-chat" not "deepseek:deepseek-chat")
+      ARCHITECT_CONVERSATION_MODEL: ${ARCHITECT_CONVERSATION_MODEL:-deepseek-chat}
+      ARCHITECT_CHAT_MODEL: ${ARCHITECT_CHAT_MODEL:-deepseek-chat}
+      ARCHITECT_CHAT_TEMPERATURE: ${ARCHITECT_CHAT_TEMPERATURE:-0.2}
+      ARCHITECT_CHAT_MAX_TOKENS: ${ARCHITECT_CHAT_MAX_TOKENS:-2200}
+      ARCHITECT_EMBEDDING_DIM: ${ARCHITECT_EMBEDDING_DIM:-384}
+      # Legacy vars (backward compatibility)
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-deepseek-chat}
+      MODEL_TEMPERATURE: ${MODEL_TEMPERATURE:-0.2}
+      MAX_TOKENS: ${MAX_TOKENS:-2000}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5682"
+    ports:
+      - "8200:8200"
+      - "5682:5682" # 🐛 Debug port
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8200, timeout=2); conn.request('GET', '/healthz'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    networks:
+      - ia-factory-network
+    depends_on:
+      - orchestrator
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+
+  owner-agent:
+    build:
+      context: .
+      dockerfile: services/core/agent-layer/owner-agent/Dockerfile
+    container_name: ia-factory-owner-agent
+    environment:
+      # 🔐 VAULT CONFIGURATION
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      VAULT_SERVICE_URL: ${VAULT_SERVICE_URL:-http://credentials-vault-service:8210}
+      VAULT_ENABLED: ${VAULT_ENABLED:-true}
+      # FALLBACK: Use env vars if Vault is unavailable
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ATLASSIAN_API_TOKEN: ${ATLASSIAN_API_TOKEN:-}
+      # Authentication (disabled - orchestrator handles auth)
+      DISABLE_AUTH: "true"
+      # Orchestrator integration (MCP calls go through orchestrator)
+      ORCHESTRATOR_URL: "http://orchestrator:8100"
+      # RAG Pipeline services
+      EMBEDDINGS_SERVICE_URL: "http://embeddings-service:8210"
+      VECTOR_SERVICE_URL: "http://vector-service:8205"
+      STORAGE_SERVICE_URL: "http://storage-service:8206"
+      # LLM Gateway for dynamic responses
+      LLM_GATEWAY_URL: "http://llm-gateway:8000"
+      # Atlassian config (for URL generation)
+      CONFLUENCE_URL: ${CONFLUENCE_URL:-}
+      JIRA_URL: ${JIRA_URL:-}
+      ATLASSIAN_USERNAME: ${ATLASSIAN_USERNAME:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5679"
+    ports:
+      - "8201:8201"
+      - "5679:5679" # 🐛 Debug port
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8201, timeout=2); conn.request('GET', '/healthz'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - ia-factory-network
+    depends_on:
+      - orchestrator
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    restart: unless-stopped
+
+  developer-agent:
+    build:
+      context: .
+      dockerfile: services/core/agent-layer/developer-agent/Dockerfile
+    container_name: ia-factory-developer-agent
+    environment:
+      # 🔐 VAULT CONFIGURATION
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      VAULT_SERVICE_URL: ${VAULT_SERVICE_URL:-http://credentials-vault-service:8210}
+      VAULT_ENABLED: ${VAULT_ENABLED:-true}
+      # FALLBACK: Use env vars if Vault is unavailable
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-dummy-key-for-codex}
+      # Service URLs
+      EMBEDDINGS_SERVICE_URL: "http://embeddings-service:8210"
+      MCP_HUB_URL: "http://mcp-hub:8001"
+      LLM_GATEWAY_URL: "http://llm-gateway:8000"
+      # MinIO Configuration
+      MINIO_ENDPOINT: "http://minio:9000"
+      MINIO_BUCKET_PREFIX: ${MINIO_BUCKET_PREFIX:-proj-}
+      # Codex Configuration (proxied through LLM Gateway)
+      CODEX_SANDBOX: ${CODEX_SANDBOX:-workspace-write}
+      CODEX_APPROVAL_POLICY: ${CODEX_APPROVAL_POLICY:-never}
+      CODEX_MODEL: ${CODEX_MODEL:-gpt-5.1-codex}
+      CODEX_EXEC_TIMEOUT: ${CODEX_EXEC_TIMEOUT:-3600}
+      # Gemini Configuration
+      GEMINI_APPROVAL_POLICY: ${GEMINI_APPROVAL_POLICY:-auto}
+      # GEMINI_SANDBOX removed - Gemini uses incompatible sandbox values (docker, podman, sandbox-exec)
+      # We allow Gemini to work freely in the workspace directory
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash-exp}
+      # Claude Configuration
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-deepseek-chat}
+      CLAUDE_DEFAULT_MODEL: ${CLAUDE_DEFAULT_MODEL:-deepseek-chat}
+      CLAUDE_TIMEOUT: ${CLAUDE_TIMEOUT:-300}
+      # OpenAI API proxy (routes to LLM Gateway)
+      OPENAI_API_BASE: ${OPENAI_API_BASE:-http://llm-gateway:8000/api/v1}
+      # Workspace
+      WORKSPACE_DIR: ${WORKSPACE_DIR:-/workspace}
+      # Workspace Snapshot Configuration
+      WORKSPACE_SNAPSHOT_SAMPLE_LIMIT: ${WORKSPACE_SNAPSHOT_SAMPLE_LIMIT:-20}
+      WORKSPACE_SNAPSHOT_SAMPLE_MAX_BYTES: ${WORKSPACE_SNAPSHOT_SAMPLE_MAX_BYTES:-51200}
+      WORKSPACE_SNAPSHOT_MAX_DEPTH: ${WORKSPACE_SNAPSHOT_MAX_DEPTH:-6}
+      WORKSPACE_SNAPSHOT_MAX_ENTRIES: ${WORKSPACE_SNAPSHOT_MAX_ENTRIES:-500}
+      # Qdrant
+      QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-ia_factory_context}
+      QDRANT_VECTOR_NAME: ${QDRANT_VECTOR_NAME:-default}
+      QDRANT_VECTOR_SIZE: ${QDRANT_VECTOR_SIZE:-384}
+      QDRANT_TOP_K: ${QDRANT_TOP_K:-5}
+      # Feature Flags
+      FEATURE_JIRA: ${FEATURE_JIRA:-false}
+      FEATURE_DOCS: ${FEATURE_DOCS:-false}
+      FEATURE_BITBUCKET: ${FEATURE_BITBUCKET:-false}
+      # Event Sink (send events to Orchestrator SSE stream)
+      EVENT_SINK_URL: ${EVENT_SINK_URL:-http://orchestrator:8100/v1/orchestrator/internal/emit}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # SMTP Notifications
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      SMTP_FROM: ${SMTP_FROM}
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5683"
+    ports:
+      - "8202:8202"
+      - "5683:5683" # 🐛 Debug port
+    volumes:
+      - ${WORKSPACE_HOST_DIR:-./workspace}:${WORKSPACE_DIR:-/workspace}
+      # 🔥 Hot reload: mount source code for instant changes without rebuild
+      - ./services/core/agent-layer/developer-agent/app:/app/app:ro
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8202, timeout=2); conn.request('GET', '/healthz'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - ia-factory-network
+    depends_on:
+      mcp-hub:
+        condition: service_started
+      credentials-vault-service:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      qdrant:
+        condition: service_started
+      orchestrator:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+
+  vector-service:
+    build:
+      context: .
+      dockerfile: services/data/vector-service/Dockerfile
+    container_name: ia-factory-vector-service
+    ports:
+      - "8205:8205"
+      - "5685:5685" # 🐛 Debug port
+    environment:
+      QDRANT_URL: "http://qdrant:6333"
+      QDRANT_COLLECTION: "ia_factory_context"
+      QDRANT_VECTOR_NAME: "default"
+      QDRANT_VECTOR_SIZE: "384" # Matches all-MiniLM-L6-v2 embedding dimensions
+      QDRANT_DISTANCE_METRIC: "cosine"
+      QDRANT_ON_DISK: "false"
+      QDRANT_ON_DISK_PAYLOAD: "false"
+      QDRANT_HNSW_M: "16"
+      QDRANT_HNSW_EF_CONSTRUCT: "100"
+      QDRANT_HNSW_ON_DISK: "false"
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5685"
+    depends_on:
+      - qdrant
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8205, timeout=2); conn.request('GET', '/healthz'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    networks:
+      - ia-factory-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: ia-factory-postgres
+    environment:
+      POSTGRES_DB: ai_factory
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d ai_factory" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - ia-factory-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+
+  storage-service:
+    build:
+      context: .
+      dockerfile: services/data/storage-service/Dockerfile
+    container_name: ia-factory-storage-service
+    ports:
+      - "8206:8206"
+      - "5681:5681" # 🐛 Debug port
+    environment:
+      POSTGRES_HOST: "postgres"
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: "ai_factory"
+      POSTGRES_USER: "postgres"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      STORAGE_DATABASE_URL: "postgresql+psycopg2://postgres:${POSTGRES_PASSWORD:-password}@postgres:5432/ai_factory"
+      STORAGE_LC_TABLE_NAME: "langchain_chat_history"
+      MINIO_ENDPOINT: "http://minio:9000"
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_SECURE: "false"
+      MINIO_BUCKET_PREFIX: "proj-"
+      QDRANT_URL: "http://qdrant:6333"
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5681"
+    depends_on:
+      - postgres
+      - minio
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8206, timeout=2); conn.request('GET', '/healthz'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - ia-factory-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+
+  qdrant:
+    build:
+      context: .
+      dockerfile: services/data/qdrant.Dockerfile
+    container_name: ia-factory-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:6333/healthz" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    networks:
+      - ia-factory-network
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '1.0'
+          memory: 512M
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    container_name: ia-factory-minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
+      MINIO_BROWSER_REDIRECT_URL: ${MINIO_BROWSER_REDIRECT_URL:-http://localhost:9001}
+    volumes:
+      - minio_data:/data
+    networks:
+      - ia-factory-network
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:9000/minio/health/live" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+
+  credentials-vault-service:
+    build:
+      context: .
+      dockerfile: services/data/credentials-vault-service/Dockerfile
+    container_name: ia-factory-credentials-vault
+    ports:
+      - "8211:8210"
+      - "5690:5690" # 🐛 Debug port
+    environment:
+      VAULT_DATABASE_URL: "postgresql+psycopg2://postgres:${POSTGRES_PASSWORD:-password}@postgres:5432/ai_factory"
+      VAULT_ENCRYPTION_KEY: ${VAULT_ENCRYPTION_KEY:-${VAULT_SERVICE_TOKEN:-}}
+      VAULT_SERVICE_PORT: "8210"
+      VAULT_INTERNAL_TOKEN: ${VAULT_INTERNAL_TOKEN:-${JWT_SECRET:-${VAULT_SERVICE_TOKEN:-}}}
+      VAULT_ENABLE_AUDIT: ${VAULT_ENABLE_AUDIT:-true}
+      VAULT_AUDIT_RETENTION_DAYS: ${VAULT_AUDIT_RETENTION_DAYS:-90}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5690"
+    depends_on:
+      - postgres
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8210, timeout=2); conn.request('GET', '/healthz'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    networks:
+      - ia-factory-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+
+  embeddings-service:
+    build:
+      context: .
+      dockerfile: services/data/embeddings-service/Dockerfile
+    container_name: ia-factory-embeddings-service
+    ports:
+      - "8210:8210"
+      - "5686:5686" # 🐛 Debug port
+    environment:
+      EMBEDDING_MODEL: "all-MiniLM-L6-v2"
+      TRANSFORMERS_CACHE: "/app/models"
+      HF_HOME: "/app/models"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5686"
+    volumes:
+      - embeddings_models:/app/models
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8210/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+    networks:
+      - ia-factory-network
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    restart: unless-stopped
+
+  # =================== LLM GATEWAY SERVICES ===================
+
+  llm-gateway:
+    build:
+      context: services/external/llm-gateway/gateway
+      dockerfile: Dockerfile
+    container_name: ia-factory-llm-gateway
+    ports:
+      - "8082:8000"
+      - "5680:5680" # 🐛 Debug port
+    environment:
+      # Microservices URLs
+      GROQ_SERVICE_URL: "http://groq-service:8001"
+      GEMINI_SERVICE_URL: "http://gemini-service:8003"
+      DEEPSEEK_SERVICE_URL: "http://deepseek-service:8003"
+      ANTHROPIC_SERVICE_URL: "http://anthropic-service:8005"
+      VLLM_SERVICE_URL: "http://vllm:8000"
+      # Enabled providers (read from .env) - use _ prefix for internal fields
+      # vLLM está comentado en docker-compose.yml, así que lo removemos de los proveedores habilitados
+      # Note: Anthropic está disponible pero solo se usa cuando se especifica explícitamente el modelo
+      # El orden por defecto sigue siendo groq,gemini para architect/owner agents
+      _ENABLED_PROVIDERS: "anthropic,deepseek,groq,gemini"
+      _FALLBACK_ORDER: "deepseek,groq,gemini"
+      _CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Gemini configuration (optimized for spillover)
+      GEMINI_MAX_CONCURRENCY: "5"
+      GEMINI_QUEUE_MAXSIZE: "100"
+      GEMINI_QUEUE_TIMEOUT_SECONDS: "120"
+      GEMINI_SPILLOVER_THRESHOLD: "0.7"
+      # vLLM configuration (optimized for spillover backup)
+      VLLM_MAX_CONCURRENCY: "2"
+      VLLM_QUEUE_MAXSIZE: "20"
+      VLLM_QUEUE_TIMEOUT_SECONDS: "90"
+      # ⏱️ Timeout configuration for large responses (8000 tokens)
+      PROVIDER_TIMEOUT_SECONDS: "180"  # 3 minutes for provider response
+      CLIENT_TIMEOUT_SECONDS: "240"    # 4 minutes total client timeout
+      # Fallback models
+      ONPREM_FALLBACK_MODEL: "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit"
+      GEMINI_DEFAULT_MODEL: "gemini-2.5-flash"
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5680"
+    volumes:
+      # 🔥 Hot reload: mount source code for instant changes without rebuild
+      - ./services/external/llm-gateway/gateway/app:/app/app:ro
+    depends_on:
+      - anthropic-service
+      - deepseek-service
+      - groq-service
+      - gemini-service
+    networks:
+      - ia-factory-network
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8000, timeout=2); conn.request('GET', '/health'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    restart: unless-stopped
+
+  # vllm:
+  #   image: vllm/vllm-openai:latest
+  #   container_name: ia-factory-vllm
+  #   command: [ "--model", "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit", "--max-model-len", "1024", "--gpu-memory-utilization", "0.9", "--enforce-eager" ]
+  #   environment:
+  #     HUGGING_FACE_HUB_TOKEN: ${HUGGING_FACE_HUB_TOKEN:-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}
+  #   ports:
+  #     - "8004:8000"
+  #   volumes:
+  #     - ${HUGGINGFACE_CACHE:-/home/apiux-dev-ia/.cache/huggingface}:/root/.cache/huggingface
+  #   ipc: host
+  #   deploy:
+  #     resources:
+  #       reservations:
+  #         devices:
+  #           - capabilities: [ gpu ]
+  #   networks:
+  #     - ia-factory-network
+  #   restart: unless-stopped
+
+  groq-service:
+    build:
+      context: services/external/llm-gateway
+      dockerfile: services/groq/Dockerfile
+    container_name: ia-factory-groq-service
+    ports:
+      - "8081:8001"
+      - "5688:5688" # 🐛 Debug port
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      SERVICE_NAME: "groq"
+      HOST: "0.0.0.0"
+      PORT: "8001"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      REDIS_URL: "redis://redis:6379/0"
+      ENABLE_CACHE: "true"
+      CACHE_TTL_SECONDS: "300"
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5688"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - ia-factory-network
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8001, timeout=2); conn.request('GET', '/health/'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    restart: unless-stopped
+
+  deepseek-service:
+    build:
+      context: services/external/llm-gateway
+      dockerfile: services/deepseek/Dockerfile
+    container_name: ia-factory-deepseek-service
+    ports:
+      - "8084:8003"
+      - "5692:5692" # 🐛 Debug port
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
+      SERVICE_NAME: "deepseek"
+      HOST: "0.0.0.0"
+      PORT: "8003"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      REDIS_URL: "redis://redis:6379/3"
+      ENABLE_CACHE: "true"
+      CACHE_TTL_SECONDS: "300"
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5692"
+    volumes:
+      # 🔥 Hot reload: mount source code for instant changes without rebuild
+      - ./services/external/llm-gateway/services/deepseek/app:/app/app:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - ia-factory-network
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8003, timeout=2); conn.request('GET', '/health'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    restart: unless-stopped
+
+  gemini-service:
+    build:
+      context: services/external/llm-gateway
+      dockerfile: services/gemini/Dockerfile
+    container_name: ia-factory-gemini-service
+    ports:
+      - "8003:8003"
+      - "5689:5689" # 🐛 Debug port
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      SERVICE_NAME: "gemini"
+      HOST: "0.0.0.0"
+      PORT: "8003"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      REDIS_URL: "redis://redis:6379/2"
+      ENABLE_CACHE: "true"
+      CACHE_TTL_SECONDS: "300"
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5689"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - ia-factory-network
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8003, timeout=2); conn.request('GET', '/health'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+
+  anthropic-service:
+    build:
+      context: services/external/llm-gateway
+      dockerfile: services/anthropic/Dockerfile
+    container_name: ia-factory-anthropic-service
+    ports:
+      - "8005:8005"
+      - "5691:5691" # 🐛 Debug port
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      SERVICE_NAME: "anthropic"
+      HOST: "0.0.0.0"
+      PORT: "8005"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      REDIS_URL: "redis://redis:6379/3"
+      ENABLE_CACHE: "true"
+      CACHE_TTL_SECONDS: "300"
+      # 🐛 DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5691"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - ia-factory-network
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8005, timeout=2); conn.request('GET', '/health'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+
+  # =================== UNIFIED LLM PROVIDER (NEW ARCHITECTURE) ===================
+  # Consolidated LLM provider with all 4 providers as plugins
+  # Replaces: groq-service, deepseek-service, gemini-service, anthropic-service
+  # Benefits: -60% containers, -61% memory, unified caching, single API
+  llm-unified-provider:
+    build:
+      context: services/external/llm-gateway/unified-provider
+      dockerfile: Dockerfile
+      target: production
+    container_name: ia-factory-llm-unified-provider
+    ports:
+      - "8086:8000"  # Main API port
+      - "9095:9090"  # Metrics port for Prometheus
+      - "5695:5695"  # Debug port
+    environment:
+      # Application settings
+      APP_NAME: "llm-unified-provider"
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DEBUG: "false"
+
+      # Server configuration
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      WORKERS: "4"
+
+      # Redis cache (shared with other services)
+      REDIS_URL: "redis://redis:6379/0"
+      ENABLE_CACHE: "true"
+      CACHE_TTL_SECONDS: "300"
+      CACHE_MAX_SIZE_MB: "512"
+
+      # Provider timeout settings
+      PROVIDER_TIMEOUT_SECONDS: "180"  # 3 minutes for large responses
+      PROVIDER_MAX_RETRIES: "3"
+      PROVIDER_BACKOFF_FACTOR: "2.0"
+
+      # Enabled providers (all 4)
+      ENABLED_PROVIDERS: "groq,deepseek,gemini,anthropic"
+
+      # API Keys (from environment)
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+
+      # Base URLs (optional, uses defaults if not set)
+      GROQ_BASE_URL: "https://api.groq.com/openai/v1"
+      DEEPSEEK_BASE_URL: "https://api.deepseek.com"
+
+      # Metrics and monitoring
+      ENABLE_METRICS: "true"
+      METRICS_PORT: "9090"
+
+      # DEBUG: Remote debugging
+      ENABLE_DEBUGPY: ${ENABLE_DEBUGPY:-false}
+      DEBUGPY_PORT: "5695"
+    # volumes:
+      # Hot reload: mount source code for development (optional)
+      # Uncomment for development mode:
+      # - ./services/external/llm-gateway/unified-provider/app:/app/app:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - ia-factory-network
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import http.client; conn = http.client.HTTPConnection('localhost', 8000, timeout=2); conn.request('GET', '/health'); exit(0 if conn.getresponse().status == 200 else 1)" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 40s  # Longer start period for plugin initialization
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G  # Consolidates 4 services (4x256M = 1G)
+        reservations:
+          cpus: '1.0'
+          memory: 512M
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: ia-factory-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+      - ./config/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro # Configuración externa
+    networks:
+      - ia-factory-network
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M # Incrementado para match con redis.conf
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    restart: unless-stopped
+    command: redis-server /usr/local/etc/redis/redis.conf # Usa el archivo de config
+
+  # =================== OBSERVABILITY SERVICES ===================
+
+  prometheus:
+    image: prom/prometheus:v2.47.2
+    container_name: ia-factory-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./config/prometheus:/etc/prometheus:ro # Configuración (solo lectura)
+      - prometheus-data:/prometheus # Datos persistentes
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d' # Retener métricas 15 días
+      - '--web.enable-lifecycle' # Permite reload sin reiniciar
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+    networks:
+      - ia-factory-network
+    healthcheck:
+      test: [ "CMD", "wget", "--spider", "--quiet", "http://localhost:9090/-/healthy" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    restart: unless-stopped
+
+  alertmanager:
+    build:
+      context: .
+      dockerfile: config/alertmanager/Dockerfile
+    container_name: ia-factory-alertmanager
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./config/alertmanager:/etc/alertmanager:ro # Configuración (solo lectura)
+      - alertmanager-data:/alertmanager # Datos persistentes
+    environment:
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      SMTP_FROM: ${SMTP_FROM}
+    command:
+      - '--config.file=/tmp/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+    networks:
+      - ia-factory-network
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: [ "CMD", "wget", "--spider", "--quiet", "http://localhost:9093/-/healthy" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:10.2.0
+    container_name: ia-factory-grafana
+    ports:
+      - "3001:3000" # Puerto 3001 en host, 3000 en contenedor (frontend usa 3000)
+    volumes:
+      - grafana-data:/var/lib/grafana # Datos persistentes
+      - ./config/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./config/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_ROOT_URL=${GRAFANA_ROOT_URL}
+      - GF_SERVER_SERVE_FROM_SUB_PATH=true
+      - GF_SERVER_PROTOCOL=http
+      - GF_LOG_LEVEL=info
+      - GF_SECURITY_COOKIE_SECURE=false
+      - GF_SECURITY_COOKIE_SAMESITE=lax
+      - GF_SECURITY_COOKIE_HTTPONLY=false
+      - GF_INSTALL_PLUGINS=grafana-worldmap-panel
+    networks:
+      - ia-factory-network
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: [ "CMD", "wget", "--spider", "--quiet", "http://localhost:3000/api/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    restart: unless-stopped
+
+  # =================== API GATEWAY ===================
+
+  kong:
+    image: kong:3.4
+    container_name: ia-factory-kong
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /usr/local/kong/declarative/kong.yml
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_LISTEN: "0.0.0.0:8090"
+      KONG_PROXY_LISTEN: "0.0.0.0:8080"
+      KONG_DNS_ORDER: LAST,A,CNAME
+    ports:
+      - "8080:8080"
+      - "8090:8090"
+      - "8444:8444"
+    volumes:
+      - ./services/core/api-layer/kong:/usr/local/kong/declarative:ro
+    networks:
+      - ia-factory-network
+    healthcheck:
+      test: [ "CMD", "kong", "health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    restart: unless-stopped
+    stop_grace_period: 10s
+
+  # ==========================================
+  # Node Exporter - Métricas del Host
+  # ==========================================
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: ia-factory-node-exporter
+    ports:
+      - "9100:9100"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+    networks:
+      - ia-factory-network
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9100/metrics" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ==========================================
+  # cAdvisor - Métricas de Contenedores Docker
+  # ==========================================
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: ia-factory-cadvisor
+    ports:
+      - "8083:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:rw
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    privileged: true
+    devices:
+      - /dev/kmsg
+    networks:
+      - ia-factory-network
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ==========================================
+  # Docker Health Check Exporter
+  # Expone el estado de healthcheck de contenedores a Prometheus
+  # ==========================================
+  docker-healthcheck-exporter:
+    build:
+      context: .
+      dockerfile: services/monitoring/docker-healthcheck-exporter/Dockerfile
+    container_name: ia-factory-docker-healthcheck-exporter
+    ports:
+      - "8888:8888"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - EXPORTER_PORT=8888
+    networks:
+      - ia-factory-network
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8888/metrics" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  qdrant_storage:
+  storage_data:
+  postgres_data:
+  redis_data:
+  embeddings_models:
+  minio_data:
+  prometheus-data: # Volumen para Prometheus
+  alertmanager-data: # Volumen para Alertmanager
+  grafana-data:
+    # Volumen para Grafana
+
+    # ============================================
+    # SECRETS (Fase 3 - Secrets Management)
+    # ============================================
+    # Los secrets se leen desde archivos locales
+    # que NO están en Git (protegidos por secrets/.gitignore)
+    # COMENTADO: Usamos variables de ambiente desde .env en su lugar
+# secrets:
+#   # Críticos
+#   github_token:
+#     file: ./secrets/github_token.txt
+#   atlassian_api_token:
+#     file: ./secrets/atlassian_api_token.txt
+#   postgres_password:
+#     file: ./secrets/postgres_password.txt
+#   openai_api_key:
+#     file: ./secrets/openai_api_key.txt
+#
+#   # Importantes
+#   minio_access_key:
+#     file: ./secrets/minio_access_key.txt
+#   minio_secret_key:
+#     file: ./secrets/minio_secret_key.txt
+#   groq_api_key:
+#     file: ./secrets/groq_api_key.txt
+#   gemini_api_key:
+#     file: ./secrets/gemini_api_key.txt
+#
+#   # Opcionales
+#   grafana_admin_password:
+#     file: ./secrets/grafana_admin_password.txt
+
+networks:
+  ia-factory-network:
+    driver: bridge

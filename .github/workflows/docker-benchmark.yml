@@ -1,0 +1,538 @@
+name: Docker Benchmark & Validation
+
+# Ejecutar en PRs que modifiquen Dockerfiles o configuración Docker
+on:
+  pull_request:
+    paths:
+      - '**/Dockerfile*'
+      - 'docker-compose.yml'
+      - 'scripts/benchmark/**'
+      - '.github/workflows/docker-benchmark.yml'
+  push:
+    branches:
+      - main
+      - master
+      - dev
+      - 'qa/**'
+    paths:
+      - '**/Dockerfile*'
+      - 'docker-compose.yml'
+  workflow_dispatch:
+    inputs:
+      services:
+        description: 'Services to benchmark (comma-separated, or "all")'
+        required: false
+        default: 'all'
+
+env:
+  PYTHON_VERSION: '3.11'
+  DOCKER_BUILDKIT: 1
+  COMPOSE_DOCKER_CLI_BUILD: 1
+
+jobs:
+  # Job 1: Validación rápida de sintaxis
+  validate-syntax:
+    name: Validate Dockerfile Syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Validate Dockerfile syntax
+        run: |
+          echo "Validating Dockerfile syntax..."
+
+          error_count=0
+          while IFS= read -r -d '' dockerfile; do
+            echo "Checking: $dockerfile"
+            if docker buildx build --dry-run -f "$dockerfile" "$(dirname "$dockerfile")" > /dev/null 2>&1; then
+              echo "Valid: $dockerfile"
+            else
+              echo "Invalid: $dockerfile"
+              error_count=$((error_count + 1))
+            fi
+          done < <(find . -name "Dockerfile*" -not -path "*/node_modules/*" -not -path "*/workspace/*" -print0)
+
+          if [ $error_count -gt 0 ]; then
+            echo "Found $error_count invalid Dockerfile(s)"
+            exit 1
+          fi
+
+          echo "All Dockerfiles are valid"
+
+  # Job 2: Benchmark servicios críticos (paralelo)
+  benchmark-critical:
+    name: Benchmark ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    needs: validate-syntax
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - frontend
+          - rest-api
+          - llm-gateway
+          - orchestrator
+          - llm-unified-provider
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r scripts/benchmark/requirements.txt
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: |
+            network=host
+
+      - name: Cache Docker layers
+        uses: actions/cache@v4
+        with:
+          path: /tmp/.buildx-cache
+          key: ${{ runner.os }}-buildx-${{ matrix.service }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-buildx-${{ matrix.service }}-
+
+      - name: Download baseline
+        continue-on-error: true
+        run: |
+          mkdir -p benchmark-results
+
+          # Intentar descargar de la rama principal
+          if git show origin/master:benchmark-results/baseline.json > benchmark-results/baseline.json 2>/dev/null; then
+            echo "Baseline downloaded from master branch"
+          elif git show origin/main:benchmark-results/baseline.json > benchmark-results/baseline.json 2>/dev/null; then
+            echo "Baseline downloaded from main branch"
+          else
+            echo "No baseline found, will run without comparison"
+          fi
+
+      - name: Run benchmark for ${{ matrix.service }}
+        id: benchmark
+        run: |
+          set +e  # Don't exit on error
+
+          if [ -f benchmark-results/baseline.json ]; then
+            ./scripts/benchmark/run_benchmark.sh \
+              ${{ matrix.service }} \
+              --baseline benchmark-results/baseline.json \
+              --output-dir benchmark-results \
+              --html
+          else
+            ./scripts/benchmark/run_benchmark.sh \
+              ${{ matrix.service }} \
+              --output-dir benchmark-results \
+              --html
+          fi
+
+          exit_code=$?
+          echo "exit_code=$exit_code" >> $GITHUB_OUTPUT
+
+          # No fallar el job, solo registrar el resultado
+          exit 0
+
+      - name: Upload benchmark results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-${{ matrix.service }}
+          path: |
+            benchmark-results/*.json
+            benchmark-results/*.html
+          retention-days: 30
+
+      - name: Check for regressions
+        if: steps.benchmark.outputs.exit_code != '0'
+        run: |
+          echo "::warning::Benchmark for ${{ matrix.service }} detected issues"
+
+          # Leer último resultado
+          latest_result=$(ls -t benchmark-results/benchmark-*.json | head -1)
+
+          if [ -f "$latest_result" ]; then
+            python3 << 'EOF'
+          import json
+          import sys
+
+          with open("$latest_result") as f:
+              data = json.load(f)
+
+          for service, result in data.items():
+              if result.get('errors'):
+                  print(f"{service}: Errors found")
+                  for error in result['errors']:
+                      print(f"   - {error}")
+
+              if not result.get('healthcheck_passed'):
+                  print(f"{service}: Healthcheck failed")
+
+              if result.get('functional_tests_failed', 0) > 0:
+                  failed = result['functional_tests_failed']
+                  print(f"{service}: {failed} functional tests failed")
+          EOF
+          fi
+
+  # Job 3: Análisis de regresiones
+  regression-analysis:
+    name: Regression Analysis
+    runs-on: ubuntu-latest
+    needs: benchmark-critical
+    if: always() && github.event_name == 'pull_request'
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download all benchmark results
+        uses: actions/download-artifact@v4
+        with:
+          path: benchmark-results
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Analyze regressions
+        id: analyze
+        run: |
+          python3 << 'EOF'
+          import json
+          import sys
+          from pathlib import Path
+
+          # Umbrales de regresión (%)
+          THRESHOLDS = {
+              'build_time_seconds': 30,
+              'image_size_mb': 15,
+              'startup_time_seconds': 40,
+              'memory_usage_mb': 25,
+          }
+
+          regressions = []
+          warnings = []
+          improvements = []
+
+          baseline_file = Path("benchmark-results") / "baseline.json"
+          baseline_data = {}
+          if baseline_file.exists():
+              with open(baseline_file) as f:
+                  baseline_data = json.load(f)
+
+          # Buscar archivos de resultados
+          for result_file in Path("benchmark-results").rglob("benchmark-*.json"):
+              try:
+                  with open(result_file) as f:
+                      data = json.load(f)
+
+                  for service, result in data.items():
+                      failure_reasons = []
+
+                      if result.get('errors'):
+                          failure_reasons.append("errors")
+                      if not result.get('healthcheck_passed', True):
+                          failure_reasons.append("healthcheck_failed")
+                      if result.get('functional_tests_failed', 0) > 0:
+                          failure_reasons.append(
+                              f"functional_tests_failed={result.get('functional_tests_failed', 0)}"
+                          )
+
+                      if failure_reasons:
+                          regressions.append(
+                              f"{service}: " + ", ".join(failure_reasons)
+                          )
+                          continue
+
+                      if not baseline_data or service not in baseline_data:
+                          continue
+
+                      baseline = baseline_data[service]
+
+                      # Analizar cada métrica
+                      for metric, threshold in THRESHOLDS.items():
+                          current = result.get(metric)
+                          baseline_value = baseline.get(metric)
+
+                          if current is None or baseline_value in (None, 0):
+                              continue
+
+                          delta_pct = ((current - baseline_value) / baseline_value) * 100
+
+                          if delta_pct > threshold:
+                              regressions.append(
+                                  f"{service}.{metric}: +{delta_pct:.1f}% (threshold: +{threshold}%)"
+                              )
+                          elif delta_pct > threshold * 0.7:  # Warning at 70% of threshold
+                              warnings.append(
+                                  f"{service}.{metric}: +{delta_pct:.1f}% (approaching threshold: +{threshold}%)"
+                              )
+                          elif delta_pct < -10:  # Improvement > 10%
+                              improvements.append(
+                                  f"{service}.{metric}: {delta_pct:.1f}% (improvement!)"
+                              )
+              except Exception as e:
+                  print(f"Error processing {result_file}: {e}")
+
+          # Generar reporte
+          report = "# Docker Benchmark Report\n\n"
+
+          if improvements:
+              report += "## Improvements\n\n"
+              for imp in improvements:
+                  report += f"- {imp}\n"
+              report += "\n"
+
+          if warnings:
+              report += "## Warnings\n\n"
+              for warn in warnings:
+                  report += f"- {warn}\n"
+              report += "\n"
+
+          if regressions:
+              report += "## 🚨 Regressions Detected\n\n"
+              for reg in regressions:
+                  report += f"- {reg}\n"
+              report += "\n"
+              report += "**Action Required**: These regressions exceed acceptable thresholds.\n"
+          else:
+              report += "## No Regressions\n\n"
+              report += "All metrics are within acceptable thresholds.\n"
+
+          # Guardar reporte
+          with open("regression-report.md", "w") as f:
+              f.write(report)
+
+          print(report)
+
+          # Retornar código de salida
+          sys.exit(1 if regressions else 0)
+          EOF
+
+          exit_code=$?
+          echo "exit_code=$exit_code" >> $GITHUB_OUTPUT
+          exit 0  # No fallar el job
+
+      - name: Upload regression report
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-report
+          path: regression-report.md
+
+      - name: Comment PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+
+            let comment = '## Docker Benchmark Results\n\n';
+
+            // Leer reporte de regresiones
+            try {
+              const report = fs.readFileSync('regression-report.md', 'utf8');
+              comment += report + '\n\n';
+            } catch (e) {
+              comment += 'Could not generate regression report\n\n';
+            }
+
+            // Leer y formatear resultados
+            const resultsDir = 'benchmark-results';
+
+            comment += '### Detailed Results\n\n';
+            comment += '| Service | Build | Size | Startup | Memory | Tests | Status |\n';
+            comment += '|---------|-------|------|---------|--------|-------|--------|\n';
+
+            try {
+              const files = fs.readdirSync(resultsDir, { recursive: true });
+
+              for (const file of files) {
+                if (file.endsWith('.json') && file.includes('benchmark-')) {
+                  const filePath = path.join(resultsDir, file);
+                  const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+
+                  for (const [service, result] of Object.entries(data)) {
+                    if (result.service_name) {  // Es un resultado de servicio
+                      const status = result.healthcheck_passed && result.functional_tests_failed === 0 ? '✅' : '❌';
+                      const build = result.build_time_seconds || 'N/A';
+                      const size = result.image_size_mb || 'N/A';
+                      const startup = result.startup_time_seconds || 'N/A';
+                      const memory = result.memory_usage_mb || 'N/A';
+                      const tests = `${result.functional_tests_passed}/${result.functional_tests_passed + result.functional_tests_failed}`;
+
+                      comment += `| ${service} | ${build}s | ${size}MB | ${startup}s | ${memory}MB | ${tests} | ${status} |\n`;
+                    }
+                  }
+                }
+              }
+            } catch (e) {
+              comment += '\nCould not read detailed results\n';
+            }
+
+            comment += '\n---\n';
+            comment += '*Benchmark generated by GitHub Actions*\n';
+
+            // Buscar comentario anterior
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+
+            const botComment = comments.find(comment =>
+              comment.user.type === 'Bot' &&
+              comment.body.includes('Docker Benchmark Results')
+            );
+
+            if (botComment) {
+              // Actualizar comentario existente
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: botComment.id,
+                body: comment
+              });
+            } else {
+              // Crear nuevo comentario
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: comment
+              });
+            }
+
+      - name: Fail if regressions detected
+        if: steps.analyze.outputs.exit_code == '1'
+        run: |
+          echo "::error::Performance regressions detected. Check the regression report."
+          exit 1
+
+  # Job 4: Update baseline (solo en main/master/dev)
+  update-baseline:
+    name: Update Baseline
+    runs-on: ubuntu-latest
+    needs: benchmark-critical
+    if: |
+      always() &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r scripts/benchmark/requirements.txt
+
+      - name: Download all benchmark results
+        uses: actions/download-artifact@v4
+        with:
+          path: benchmark-results-new
+
+      - name: Consolidate results into new baseline
+        run: |
+          python3 << 'EOF'
+          import json
+          from pathlib import Path
+          from datetime import datetime
+
+          # Crear nuevo baseline
+          new_baseline = {
+              "metadata": {
+                  "created_at": datetime.now().isoformat(),
+                  "git_ref": "${{ github.ref }}",
+                  "git_sha": "${{ github.sha }}",
+                  "updated_by": "GitHub Actions"
+              }
+          }
+
+          # Leer resultados de benchmarks
+          for result_file in Path("benchmark-results-new").rglob("benchmark-*.json"):
+              try:
+                  with open(result_file) as f:
+                      data = json.load(f)
+
+                  for service, result in data.items():
+                      if isinstance(result, dict) and result.get('service_name'):
+                          new_baseline[service] = result
+              except Exception as e:
+                  print(f"Error reading {result_file}: {e}")
+
+          # Guardar nuevo baseline
+          baseline_path = Path("benchmark-results/baseline.json")
+          baseline_path.parent.mkdir(exist_ok=True)
+
+          with open(baseline_path, 'w') as f:
+              json.dump(new_baseline, f, indent=2)
+
+          print(f"New baseline created with {len(new_baseline)-1} services")
+          EOF
+
+      - name: Commit and push baseline
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git add benchmark-results/baseline.json
+
+          if git diff --staged --quiet; then
+            echo "No changes to baseline"
+          else
+            git commit -m "chore: update benchmark baseline [skip ci]"
+            git push
+            echo "Baseline updated and pushed"
+          fi
+
+  # Job 5: Resumen final
+  summary:
+    name: Benchmark Summary
+    runs-on: ubuntu-latest
+    needs: [validate-syntax, benchmark-critical, regression-analysis]
+    if: always()
+    timeout-minutes: 5
+
+    steps:
+      - name: Generate summary
+        run: |
+          echo "## Docker Benchmark Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Job Results" >> $GITHUB_STEP_SUMMARY
+          echo "- Syntax Validation: ${{ needs.validate-syntax.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Benchmarks: ${{ needs.benchmark-critical.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Regression Analysis: ${{ needs.regression-analysis.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          if [ "${{ needs.regression-analysis.result }}" == "failure" ]; then
+            echo "**Performance regressions detected**" >> $GITHUB_STEP_SUMMARY
+          elif [ "${{ needs.benchmark-critical.result }}" == "failure" ]; then
+            echo "**Benchmark failures detected**" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "**All benchmarks passed**" >> $GITHUB_STEP_SUMMARY
+          fi

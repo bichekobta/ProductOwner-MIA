@@ -1,0 +1,257 @@
+{
+  "timestamp": "2025-10-04T23:13:32.626112",
+  "summary": {
+    "total_tests": 8,
+    "passed": 6,
+    "failed": 2,
+    "success_rate": "75.0%",
+    "total_duration_ms": 5800,
+    "average_duration_ms": 725
+  },
+  "environment": {
+    "jira_url": "https://carlos-bermudez.atlassian.net",
+    "confluence_url": "https://carlos-bermudez.atlassian.net/wiki",
+    "username": "karlitos4586@gmail.com"
+  },
+  "results": [
+    {
+      "name": "Jira Authentication",
+      "passed": true,
+      "duration_ms": 398,
+      "message": "Authenticated as Carlos Bermudez",
+      "details": {
+        "account_id": "712020:36973867-d696-4ce5-9e06-8a4b323d5e32",
+        "display_name": "Carlos Bermudez",
+        "email": "karlitos4586@gmail.com",
+        "account_type": "atlassian",
+        "active": true,
+        "timezone": "America/Bogota",
+        "locale": "en_US"
+      },
+      "warnings": [],
+      "errors": []
+    },
+    {
+      "name": "List Jira Projects",
+      "passed": true,
+      "duration_ms": 288,
+      "message": "Found 1 projects",
+      "details": {
+        "total_projects": 1,
+        "project_keys": [
+          "KAN"
+        ],
+        "project_types": [
+          "software"
+        ]
+      },
+      "warnings": [],
+      "errors": []
+    },
+    {
+      "name": "Jira Permissions",
+      "passed": true,
+      "duration_ms": 2029,
+      "message": "Granted 5/6 permissions",
+      "details": {
+        "project_key": "KAN",
+        "granted_permissions": 5,
+        "total_checked": 6,
+        "permissions": [
+          {
+            "permission": "CREATE_ISSUES",
+            "granted": true,
+            "required_for": "Create issues/stories",
+            "note": null
+          },
+          {
+            "permission": "BROWSE_PROJECTS",
+            "granted": true,
+            "required_for": "View project content",
+            "note": null
+          },
+          {
+            "permission": "EDIT_ISSUES",
+            "granted": true,
+            "required_for": "Edit existing issues",
+            "note": null
+          },
+          {
+            "permission": "DELETE_ISSUES",
+            "granted": true,
+            "required_for": "Delete issues",
+            "note": null
+          },
+          {
+            "permission": "ADMINISTER_PROJECTS",
+            "granted": true,
+            "required_for": "Manage project settings",
+            "note": null
+          }
+        ]
+      },
+      "warnings": [
+        "Limited permissions: 5/6"
+      ],
+      "errors": []
+    },
+    {
+      "name": "Epic Creation Metadata",
+      "passed": false,
+      "duration_ms": 0,
+      "message": "Exception occurred",
+      "details": {},
+      "warnings": [],
+      "errors": [
+        "'FieldInfo' object has no attribute 'type'"
+      ]
+    },
+    {
+      "name": "Story Creation Metadata",
+      "passed": false,
+      "duration_ms": 549,
+      "message": "Story type not available",
+      "details": {
+        "available_types": []
+      },
+      "warnings": [],
+      "errors": []
+    },
+    {
+      "name": "API Rate Limits",
+      "passed": true,
+      "duration_ms": 1757,
+      "message": "10/10 requests successful",
+      "details": {
+        "total_requests": 10,
+        "successful": 10,
+        "rate_limited": 0,
+        "average_duration_ms": 175
+      },
+      "warnings": [],
+      "errors": []
+    },
+    {
+      "name": "Confluence Authentication",
+      "passed": true,
+      "duration_ms": 235,
+      "message": "Authenticated as Carlos Bermudez",
+      "details": {
+        "username": null,
+        "display_name": "Carlos Bermudez",
+        "user_key": null,
+        "type": "known"
+      },
+      "warnings": [],
+      "errors": []
+    },
+    {
+      "name": "Confluence List Spaces",
+      "passed": true,
+      "duration_ms": 544,
+      "message": "Found 2 spaces",
+      "details": {
+        "total_spaces": 2,
+        "space_keys": [
+          "~71202036973867d6964ce59e068a4b323d5e32",
+          "MFS"
+        ]
+      },
+      "warnings": [],
+      "errors": []
+    }
+  ],
+  "user_info": {
+    "self": "https://carlos-bermudez.atlassian.net/rest/api/3/user?accountId=712020:36973867-d696-4ce5-9e06-8a4b323d5e32",
+    "accountId": "712020:36973867-d696-4ce5-9e06-8a4b323d5e32",
+    "accountType": "atlassian",
+    "emailAddress": "karlitos4586@gmail.com",
+    "avatarUrls": {
+      "48x48": "https://secure.gravatar.com/avatar/6468644e7f913d3c50db88fc08aabcdc?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FCB-5.png",
+      "24x24": "https://secure.gravatar.com/avatar/6468644e7f913d3c50db88fc08aabcdc?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FCB-5.png",
+      "16x16": "https://secure.gravatar.com/avatar/6468644e7f913d3c50db88fc08aabcdc?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FCB-5.png",
+      "32x32": "https://secure.gravatar.com/avatar/6468644e7f913d3c50db88fc08aabcdc?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FCB-5.png"
+    },
+    "displayName": "Carlos Bermudez",
+    "active": true,
+    "timeZone": "America/Bogota",
+    "locale": "en_US",
+    "groups": {
+      "size": 6,
+      "items": []
+    },
+    "applicationRoles": {
+      "size": 1,
+      "items": []
+    },
+    "expand": "groups,applicationRoles"
+  },
+  "projects": [
+    {
+      "expand": "description,lead,issueTypes,url,projectKeys,permissions,insight",
+      "self": "https://carlos-bermudez.atlassian.net/rest/api/3/project/10000",
+      "id": "10000",
+      "key": "KAN",
+      "description": "",
+      "lead": {
+        "self": "https://carlos-bermudez.atlassian.net/rest/api/3/user?accountId=712020:36973867-d696-4ce5-9e06-8a4b323d5e32",
+        "accountId": "712020:36973867-d696-4ce5-9e06-8a4b323d5e32",
+        "accountType": "atlassian",
+        "avatarUrls": {
+          "48x48": "https://secure.gravatar.com/avatar/6468644e7f913d3c50db88fc08aabcdc?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FCB-5.png",
+          "24x24": "https://secure.gravatar.com/avatar/6468644e7f913d3c50db88fc08aabcdc?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FCB-5.png",
+          "16x16": "https://secure.gravatar.com/avatar/6468644e7f913d3c50db88fc08aabcdc?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FCB-5.png",
+          "32x32": "https://secure.gravatar.com/avatar/6468644e7f913d3c50db88fc08aabcdc?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FCB-5.png"
+        },
+        "displayName": "Carlos Bermudez",
+        "active": true
+      },
+      "name": "dev1",
+      "avatarUrls": {
+        "48x48": "https://carlos-bermudez.atlassian.net/rest/api/3/universal_avatar/view/type/project/avatar/10408",
+        "24x24": "https://carlos-bermudez.atlassian.net/rest/api/3/universal_avatar/view/type/project/avatar/10408?size=small",
+        "16x16": "https://carlos-bermudez.atlassian.net/rest/api/3/universal_avatar/view/type/project/avatar/10408?size=xsmall",
+        "32x32": "https://carlos-bermudez.atlassian.net/rest/api/3/universal_avatar/view/type/project/avatar/10408?size=medium"
+      },
+      "projectTypeKey": "software",
+      "simplified": true,
+      "style": "next-gen",
+      "isPrivate": false,
+      "properties": {},
+      "entityId": "d2624d29-6515-4a99-9ba8-305eed30ecef",
+      "uuid": "d2624d29-6515-4a99-9ba8-305eed30ecef"
+    }
+  ],
+  "permissions": [
+    {
+      "permission": "CREATE_ISSUES",
+      "granted": true,
+      "required_for": "Create issues/stories",
+      "note": null
+    },
+    {
+      "permission": "BROWSE_PROJECTS",
+      "granted": true,
+      "required_for": "View project content",
+      "note": null
+    },
+    {
+      "permission": "EDIT_ISSUES",
+      "granted": true,
+      "required_for": "Edit existing issues",
+      "note": null
+    },
+    {
+      "permission": "DELETE_ISSUES",
+      "granted": true,
+      "required_for": "Delete issues",
+      "note": null
+    },
+    {
+      "permission": "ADMINISTER_PROJECTS",
+      "granted": true,
+      "required_for": "Manage project settings",
+      "note": null
+    }
+  ]
+}

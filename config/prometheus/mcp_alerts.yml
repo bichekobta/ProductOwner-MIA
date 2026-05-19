@@ -1,0 +1,290 @@
+# ============================================
+# MCP Alerts - Production Ready Monitoring
+# ============================================
+# Alertas específicas para componentes MCP (MCP-Hub y MCP-Proxy)
+# Parte de Fase 2: Observabilidad Completa
+
+groups:
+  - name: mcp_availability
+    interval: 30s
+    rules:
+      # ==========================================
+      # Alerta: Plugin Caído
+      # ==========================================
+      - alert: MCPPluginDown
+        expr: mcp_plugin_availability == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: mcp
+          layer: api-layer
+        annotations:
+          summary: "MCP plugin {{ $labels.plugin }} is down"
+          description: |
+            Plugin {{ $labels.plugin }} ha estado no disponible por más de 2 minutos.
+            Valor actual: {{ $value }}
+            Impacto: Herramientas del plugin no están disponibles.
+            Acción: Verificar logs de MCP-Hub y conectividad a servicios externos.
+      
+      # ==========================================
+      # Alerta: MCP-Proxy Subprocess Down
+      # ==========================================
+      - alert: MCPProxySubprocessDown
+        expr: proxy_subprocess_status == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: mcp-proxy
+          layer: api-layer
+        annotations:
+          summary: "MCP-Proxy subprocess (GitHub MCP) is down"
+          description: |
+            El subproceso stdio de GitHub MCP ha caído.
+            Valor actual: {{ $value }}
+            Impacto: Herramientas GitHub no disponibles.
+            Acción: Reiniciar contenedor mcp-proxy o verificar token GitHub.
+
+  - name: mcp_errors
+    interval: 30s
+    rules:
+      # ==========================================
+      # Alerta: Alta Tasa de Errores
+      # ==========================================
+      - alert: MCPHighErrorRate
+        expr: |
+          (
+            sum(rate(mcp_requests_total{status="error"}[5m]))
+            /
+            sum(rate(mcp_requests_total[5m]))
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          component: mcp
+          layer: api-layer
+        annotations:
+          summary: "MCP error rate above 5%"
+          description: |
+            La tasa de error de MCP-Hub es {{ $value | humanizePercentage }} (threshold: 5%).
+            Período evaluado: últimos 5 minutos.
+            Impacto: Degradación en la calidad del servicio.
+            Acción: Revisar logs y métricas mcp_tool_errors_total para identificar herramientas problemáticas.
+      
+      # ==========================================
+      # Alerta: Errores Críticos en Herramienta Específica
+      # ==========================================
+      - alert: MCPToolHighErrorRate
+        expr: |
+          (
+            sum(rate(mcp_tool_errors_total[5m])) by (tool_name, plugin)
+            /
+            sum(rate(mcp_requests_total[5m])) by (method)
+          ) > 0.20
+        for: 3m
+        labels:
+          severity: warning
+          component: mcp
+          layer: api-layer
+        annotations:
+          summary: "Tool {{ $labels.tool_name }} error rate above 20%"
+          description: |
+            Herramienta {{ $labels.tool_name }} (plugin: {{ $labels.plugin }}) tiene error rate de {{ $value | humanizePercentage }}.
+            Threshold: 20%
+            Impacto: Herramienta específica degradada.
+            Acción: Verificar conectividad a APIs externas (Jira/Confluence/GitHub).
+
+  - name: mcp_performance
+    interval: 30s
+    rules:
+      # ==========================================
+      # Alerta: Latencia Alta (P95)
+      # ==========================================
+      - alert: MCPHighLatency
+        expr: |
+          histogram_quantile(0.95, 
+            sum(rate(mcp_request_duration_seconds_bucket[5m])) by (le, method)
+          ) > 10
+        for: 5m
+        labels:
+          severity: warning
+          component: mcp
+          layer: api-layer
+        annotations:
+          summary: "MCP P95 latency above 10s"
+          description: |
+            Latencia P95 de MCP es {{ $value }}s (threshold: 10s).
+            Herramienta: {{ $labels.method }}
+            Impacto: Experiencia de usuario degradada.
+            Acción: Revisar logs, verificar performance de APIs externas (Jira/Confluence/GitHub).
+      
+      # ==========================================
+      # Alerta: Latencia Crítica en MCP-Proxy
+      # ==========================================
+      - alert: MCPProxyHighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(proxy_request_duration_seconds_bucket[5m])) by (le)
+          ) > 30
+        for: 5m
+        labels:
+          severity: warning
+          component: mcp-proxy
+          layer: api-layer
+        annotations:
+          summary: "MCP-Proxy P95 latency above 30s"
+          description: |
+            Latencia P95 de MCP-Proxy es {{ $value }}s (threshold: 30s).
+            Impacto: Operaciones GitHub muy lentas.
+            Acción: Verificar conectividad a GitHub API, revisar rate limiting.
+      
+      # ==========================================
+      # Alerta: Demasiadas Requests Concurrentes
+      # ==========================================
+      - alert: MCPHighConcurrency
+        expr: mcp_concurrent_requests > 50
+        for: 5m
+        labels:
+          severity: warning
+          component: mcp
+          layer: api-layer
+        annotations:
+          summary: "MCP concurrent requests above 50"
+          description: |
+            Requests concurrentes en MCP-Hub: {{ $value }} (threshold: 50).
+            Impacto: Posible saturación del servicio.
+            Acción: Escalar horizontalmente o ajustar rate limiting.
+
+  - name: mcp_capacity
+    interval: 30s
+    rules:
+      # ==========================================
+      # Alerta: Buffer Overflows en MCP-Proxy
+      # ==========================================
+      - alert: MCPProxyBufferOverflow
+        expr: rate(proxy_buffer_overflows_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+          component: mcp-proxy
+          layer: api-layer
+        annotations:
+          summary: "MCP-Proxy buffer overflow detected"
+          description: |
+            Buffer overflows detectados en MCP-Proxy.
+            Rate: {{ $value }} overflows/segundo.
+            Impacto: Respuestas de GitHub API muy grandes, posible pérdida de datos.
+            Acción: Aumentar límite de buffer o implementar streaming.
+      
+      # ==========================================
+      # Alerta: Request Size Excesivo
+      # ==========================================
+      - alert: MCPLargeRequestPayload
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(mcp_request_size_bytes_bucket[5m])) by (le, method)
+          ) > 500000
+        for: 5m
+        labels:
+          severity: info
+          component: mcp
+          layer: api-layer
+        annotations:
+          summary: "MCP large request payloads detected"
+          description: |
+            P95 tamaño de request en {{ $labels.method }}: {{ $value | humanize }}B (threshold: 500KB).
+            Impacto: Posible abuse o uso ineficiente.
+            Acción: Revisar argumentos de herramientas, considerar paginación.
+      
+      # ==========================================
+      # Alerta: Response Size Excesivo
+      # ==========================================
+      - alert: MCPLargeResponsePayload
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(mcp_response_size_bytes_bucket[5m])) by (le, method)
+          ) > 5000000
+        for: 5m
+        labels:
+          severity: info
+          component: mcp
+          layer: api-layer
+        annotations:
+          summary: "MCP large response payloads detected"
+          description: |
+            P95 tamaño de response en {{ $labels.method }}: {{ $value | humanize }}B (threshold: 5MB).
+            Impacto: Alto uso de bandwidth, latencia incrementada.
+            Acción: Implementar paginación, filtros, o streaming para respuestas grandes.
+
+  - name: mcp_kong_integration
+    interval: 30s
+    rules:
+      # ==========================================
+      # Alerta: Rate Limiting Activándose Frecuentemente
+      # ==========================================
+      - alert: MCPRateLimitHit
+        expr: |
+          sum(rate(kong_http_requests_total{service=~"mcp.*",status="429"}[5m]))
+          /
+          sum(rate(kong_http_requests_total{service=~"mcp.*"}[5m]))
+          > 0.10
+        for: 5m
+        labels:
+          severity: info
+          component: mcp
+          layer: gateway
+        annotations:
+          summary: "MCP rate limiting frequently triggered"
+          description: |
+            {{ $value | humanizePercentage }} de requests MCP están siendo rechazados por rate limiting.
+            Threshold: 10%
+            Impacto: Clientes recibiendo HTTP 429.
+            Acción: Considerar aumentar límites o implementar backoff en clientes.
+      
+      # ==========================================
+      # Alerta: Kong Gateway Latency para MCP
+      # ==========================================
+      - alert: MCPKongHighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(kong_latency_ms_bucket{service=~"mcp.*"}[5m])) by (le, service)
+          ) > 1000
+        for: 5m
+        labels:
+          severity: warning
+          component: kong
+          layer: gateway
+        annotations:
+          summary: "Kong gateway latency high for MCP services"
+          description: |
+            Latencia P95 de Kong para {{ $labels.service }}: {{ $value }}ms (threshold: 1000ms).
+            Impacto: Overhead de Kong afectando performance.
+            Acción: Revisar configuración Kong, plugins, o considerar bypass para herramientas críticas.
+
+# ============================================
+# NOTAS DE CONFIGURACIÓN
+# ============================================
+#
+# 1. Thresholds Conservadores:
+#    - Error rate: 5% (muy permisivo para MVP)
+#    - Latency: 10s P95 (APIs externas pueden ser lentas)
+#    - Concurrency: 50 (suficiente para desarrollo)
+#    
+# 2. Períodos de Evaluación:
+#    - Critical alerts: 1-2 minutos (respuesta rápida)
+#    - Warning alerts: 3-5 minutos (evitar falsos positivos)
+#    - Info alerts: 5 minutos (tendencias)
+#
+# 3. Severidades:
+#    - critical: Servicio caído o muy degradado
+#    - warning: Degradación detectada, requiere atención
+#    - info: Anomalía o tendencia, monitorear
+#
+# 4. Ajuste en Producción:
+#    - Reducir thresholds según baseline
+#    - Agregar alertas específicas por cliente/tenant
+#    - Integrar con PagerDuty/Slack para critical alerts
+#
+# 5. Referencias:
+#    - Prometheus Alerting: https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/
+#    - PromQL Functions: https://prometheus.io/docs/prometheus/latest/querying/functions/
+

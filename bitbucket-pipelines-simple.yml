@@ -1,0 +1,13 @@
+# Simple test pipeline to verify Bitbucket Pipelines is working
+image: atlassian/default-image:4
+
+pipelines:
+  pull-requests:
+    '**':
+      - step:
+          name: Simple Test
+          script:
+            - echo "Bitbucket Pipelines is working!"
+            - echo "Branch: $BITBUCKET_BRANCH"
+            - echo "PR: $BITBUCKET_PR_ID"
+            - ls -la

@@ -1,0 +1,570 @@
+@startuml AI-Factory Detailed Architecture
+!define LIGHTORANGE #FFE5CC
+!define LIGHTBLUE #CCE5FF
+!define LIGHTGREEN #CCFFCC
+!define LIGHTPURPLE #E5CCFF
+!define LIGHTYELLOW #FFFFCC
+!define LIGHTGRAY #F0F0F0
+
+skinparam packageStyle rectangle
+skinparam component {
+    BackgroundColor<<frontend>> LIGHTORANGE
+    BackgroundColor<<api>> LIGHTBLUE
+    BackgroundColor<<orchestration>> LIGHTGREEN
+    BackgroundColor<<agent>> LIGHTPURPLE
+    BackgroundColor<<llm>> LIGHTYELLOW
+    BackgroundColor<<data>> LIGHTGRAY
+    BackgroundColor<<infra>> WHITE
+}
+
+title AI Factory - Detailed Architecture Diagram\n(18 Services, Microservices-based, Event-Driven)
+
+' ============================================================================
+' FRONTEND LAYER
+' ============================================================================
+package "Frontend Layer" {
+    component "Next.js 15 App\n:3000" as frontend <<frontend>> {
+        interface "HTTP" as frontend_http
+        port "9229 (debug)" as frontend_debug
+        
+        [Dashboard] as dashboard
+        [ReqAgent UI] as reqagent_ui
+        [Projects UI] as projects_ui
+        [SSE Client] as sse_client
+        [File Upload] as file_upload
+        
+        note right of dashboard
+            Tech Stack:
+            - Next.js 15.5.3 + App Router
+            - TypeScript + TailwindCSS v4
+            - Shadcn/ui + Radix UI
+            - Zustand (state)
+            - TanStack Query (data)
+        end note
+    }
+}
+
+' ============================================================================
+' API LAYER
+' ============================================================================
+package "API Layer" {
+    component "REST API\n:8000" as rest_api <<api>> {
+        interface "/healthz" as rest_healthz
+        interface "/v1/sessions" as rest_sessions
+        interface "/v1/dispatch" as rest_dispatch
+        interface "/v1/orchestrator/*" as rest_orchestrator
+        interface "/v1/owner/*" as rest_owner
+        interface "/v1/architect/*" as rest_architect
+        interface "/v1/developer/*" as rest_developer
+        port "5684 (debug)" as rest_debug
+        
+        note right of rest_api
+            Main API Gateway
+            - Proxies to internal services
+            - CORS handling
+            - Request validation
+        end note
+    }
+    
+    component "MCP Hub\n:8001" as mcp_hub <<api>> {
+        interface "/mcp/tools" as mcp_tools
+        interface "/mcp/tools/call" as mcp_call
+        port "5687 (debug)" as mcp_debug
+        
+        [Plugin Registry] as plugin_registry
+        [Atlassian Plugin] as atlassian_plugin
+        [GitHub Plugin] as github_plugin
+        
+        note right of mcp_hub
+            MCP Server (Plugin Architecture)
+            - 200 lines vs 554 legacy
+            - Automatic routing
+            - Tool registry-based
+        end note
+    }
+    
+    component "MCP Proxy\n:8002" as mcp_proxy <<api>> {
+        interface "/health" as proxy_health
+        
+        [GitHub MCP Client] as github_mcp
+        
+        note right of mcp_proxy
+            GitHub MCP Bridge
+            - Stdio to HTTP adapter
+            - Read-only mode support
+        end note
+    }
+}
+
+' ============================================================================
+' ORCHESTRATION LAYER (MONOLITHIC)
+' ============================================================================
+package "Orchestration Layer" {
+    component "Orchestrator\n:8100" as orchestrator <<orchestration>> {
+        interface "/healthz" as orch_healthz
+        interface "/v1/sessions" as orch_sessions
+        interface "/v1/orchestrator/message" as orch_message
+        interface "/v1/orchestrator/stream" as orch_stream
+        interface "/v1/dispatch" as orch_dispatch
+        port "5678 (debug)" as orch_debug
+        
+        [Config Manager] as config_mgr
+        [Context Aggregator] as context_agg
+        [Session Manager] as session_mgr
+        [Task Dispatcher] as task_dispatch
+        [Handoff Manager] as handoff_mgr
+        [Agent Client] as agent_client
+        [MCP Client] as mcp_client
+        [LLM Client] as llm_client
+        
+        note right of orchestrator
+            Monolithic Orchestrator
+            (Design Decision for MVP)
+            
+            Responsibilities:
+            - Session lifecycle management
+            - Agent routing & handoffs
+            - Context enrichment
+            - SSE streaming
+            - Atlassian context injection
+        end note
+    }
+}
+
+' ============================================================================
+' AGENT LAYER (3 Conversational Agents)
+' ============================================================================
+package "Agent Layer" {
+    component "Owner Agent\n:8201" as owner_agent <<agent>> {
+        interface "/healthz" as owner_healthz
+        interface "/v1/conversation" as owner_conv
+        interface "/v1/upload-documents" as owner_upload
+        interface "/v1/export-requirements" as owner_export
+        interface "/v1/preview-stories" as owner_preview
+        port "5679 (debug)" as owner_debug
+        
+        [Conversation Manager] as owner_conv_mgr
+        [Document Processor] as owner_doc_proc
+        [RAG Pipeline] as owner_rag
+        [Jira Integration] as owner_jira
+        [Requirements Exporter] as owner_export_svc
+        
+        note right of owner_agent
+            Product Owner Agent
+            
+            Flow:
+            1. Conversational interview (Spanish)
+            2. Generate structured summary
+            3. Create user stories
+            4. Create Jira epic + stories
+            5. Document in Confluence
+            
+            Tech:
+            - LangChain history
+            - Gemini 2.5 Flash
+            - RAG with Qdrant
+        end note
+    }
+    
+    component "Architect Agent\n:8200" as architect_agent <<agent>> {
+        interface "/healthz" as arch_healthz
+        interface "/v1/execute" as arch_execute
+        interface "/v1/conversation" as arch_conv
+        port "5682 (debug)" as arch_debug
+        
+        [LangGraph Workflow] as arch_graph
+        [Conversation Manager] as arch_conv_mgr
+        [Document Generator] as arch_doc_gen
+        [Confluence Publisher] as arch_confluence
+        [Storage Manager] as arch_storage
+        
+        note right of architect_agent
+            Software Architect Agent
+            
+            Flow:
+            1. Technical conversation
+            2. Architecture design
+            3. Generate MD document
+            4. Publish to Confluence
+            5. Store in MinIO + Qdrant
+            
+            Tech:
+            - LangGraph orchestration
+            - PostgreSQL + MinIO
+            - Qdrant vectorization
+        end note
+    }
+    
+    component "Developer Agent\n:8202" as developer_agent <<agent>> {
+        interface "/healthz" as dev_healthz
+        interface "/v1/run" as dev_run
+        port "5683 (debug)" as dev_debug
+        
+        [LangGraph Workflow] as dev_graph
+        [Codex MCP Client] as dev_codex
+        [RAG Retriever] as dev_rag
+        [Artifact Manager] as dev_artifacts
+        [GitHub Integration] as dev_github
+        
+        note right of developer_agent
+            Developer Agent
+            
+            Flow:
+            1. Receive goal + constraints
+            2. Query Qdrant context (RAG)
+            3. Execute Codex CLI via MCP
+            4. Generate code
+            5. Save artifacts to workspace
+            6. Create GitHub PR (optional)
+            
+            Tech:
+            - LangGraph
+            - Codex CLI (@openai/codex)
+            - Qdrant retrieval
+            - Mounted workspace
+        end note
+    }
+}
+
+' ============================================================================
+' LLM GATEWAY LAYER
+' ============================================================================
+package "LLM Gateway Layer" {
+    component "LLM Gateway\n:8082" as llm_gateway <<llm>> {
+        interface "/health" as llm_health
+        interface "/chat/completions" as llm_chat
+        interface "/v1/chat/completions" as llm_chat_v1
+        interface "/models" as llm_models
+        port "5680 (debug)" as llm_debug
+        
+        [Router] as llm_router
+        [Circuit Breaker] as circuit_breaker
+        [Fallback Logic] as fallback
+        
+        note right of llm_gateway
+            Multi-Provider Gateway
+            
+            Features:
+            - Automatic fallback
+            - Circuit breaker (3 fails → 60s)
+            - Redis caching (300s TTL)
+            - OpenAI API compatible
+            
+            Providers:
+            1. Groq (Llama 3.3 70B)
+            2. Gemini (2.5 Flash)
+        end note
+    }
+    
+    component "Groq Service\n:8081" as groq_service <<llm>> {
+        interface "/health/" as groq_health
+        interface "/chat/completions" as groq_chat
+        port "5688 (debug)" as groq_debug
+        
+        [Groq Client] as groq_client
+        [Redis Cache] as groq_cache
+        
+        note right of groq_service
+            Groq Provider
+            Models:
+            - llama-3.3-70b-versatile
+            - mixtral-8x7b-32768
+        end note
+    }
+    
+    component "Gemini Service\n:8003" as gemini_service <<llm>> {
+        interface "/health/" as gemini_health
+        interface "/chat/completions" as gemini_chat
+        port "5689 (debug)" as gemini_debug
+        
+        [Gemini Client] as gemini_client
+        [Redis Cache] as gemini_cache
+        
+        note right of gemini_service
+            Gemini Provider
+            Models:
+            - gemini-2.5-flash
+            - gemini-2.0-flash
+            - gemini-1.5-pro
+        end note
+    }
+}
+
+' ============================================================================
+' DATA SERVICES LAYER
+' ============================================================================
+package "Data Services Layer" {
+    component "Vector Service\n:8205" as vector_service <<data>> {
+        interface "/healthz" as vec_healthz
+        interface "/v1/vectors (POST)" as vec_upsert
+        interface "/v1/search (POST)" as vec_search
+        port "5685 (debug)" as vec_debug
+        
+        [QdrantVectorStore] as qdrant_store
+        
+        note right of vector_service
+            Vector Operations API
+            
+            Config:
+            - Collection: ia_factory_context
+            - Vector size: 384
+            - Metric: cosine
+            - Auto-indexing enabled
+        end note
+    }
+    
+    component "Storage Service\n:8206" as storage_service <<data>> {
+        interface "/healthz" as storage_healthz
+        interface "/v1/projects" as storage_projects
+        interface "/v1/project-sessions" as storage_sessions
+        interface "/v1/conversations" as storage_conv
+        interface "/v1/documents" as storage_docs
+        interface "/v1/lc/interactions" as storage_lc
+        port "5681 (debug)" as storage_debug
+        
+        [Project Manager] as project_mgr
+        [Session Manager] as storage_session
+        [Conversation Manager] as storage_conv_mgr
+        [Document Manager] as doc_mgr
+        [LangChain History] as lc_history
+        [MinIO Client] as minio_client
+        
+        note right of storage_service
+            Storage & Catalog Service
+            
+            PostgreSQL Schema (9 tables):
+            - projects, project_sessions
+            - conversations, messages
+            - documents, document_versions
+            - doc_chunks, audit_events
+            - message_attachments
+            
+            MinIO:
+            - Document versioning
+            - Bucket per project
+        end note
+    }
+    
+    component "Embeddings Service\n:8210" as embeddings_service <<data>> {
+        interface "/health" as emb_health
+        interface "/v1/embeddings (POST)" as emb_single
+        interface "/v1/embeddings/batch (POST)" as emb_batch
+        interface "/v1/models (GET)" as emb_models
+        port "5686 (debug)" as emb_debug
+        
+        [SentenceTransformer] as transformer
+        
+        note right of embeddings_service
+            Local Embeddings Service
+            (No external APIs)
+            
+            Model: all-MiniLM-L6-v2
+            Dimensions: 384
+            
+            Features:
+            - Fast & free
+            - No rate limits
+            - Batch support
+        end note
+    }
+}
+
+' ============================================================================
+' INFRASTRUCTURE LAYER
+' ============================================================================
+package "Infrastructure Layer" {
+    database "PostgreSQL\n:5432" as postgres <<infra>> {
+        [ai_factory DB] as db
+        [9 Tables] as tables
+        
+        note right of postgres
+            Relational Database
+            
+            Tables:
+            - projects
+            - project_sessions
+            - conversations
+            - messages
+            - documents
+            - document_versions
+            - doc_chunks
+            - audit_events
+            - langchain_chat_history
+        end note
+    }
+    
+    database "Qdrant\n:6333" as qdrant <<infra>> {
+        [Vector Collections] as qdrant_collections
+        [HNSW Index] as hnsw
+        
+        note right of qdrant
+            Vector Database
+            
+            Collections:
+            - ia_factory_context
+            - architect_docs
+            
+            Stats:
+            - 14 vectors indexed
+            - 384 dimensions
+            - Cosine similarity
+        end note
+    }
+    
+    database "MinIO\n:9000" as minio <<infra>> {
+        [Object Storage] as minio_storage
+        [Buckets] as minio_buckets
+        
+        note right of minio
+            S3-Compatible Storage
+            
+            Structure:
+            - proj-{uuid}/ buckets
+            - Document versioning
+            - Metadata tracking
+        end note
+    }
+    
+    database "Redis\n:6379" as redis <<infra>> {
+        [LLM Cache] as redis_llm
+        [Session Cache] as redis_session
+        
+        note right of redis
+            Cache & Session Store
+            
+            Usage:
+            - LLM response caching
+            - Session state
+            - Rate limiting
+            
+            Stats: 19 keys
+        end note
+    }
+}
+
+' ============================================================================
+' EXTERNAL SERVICES
+' ============================================================================
+cloud "External Services" {
+    component "Atlassian Cloud" as atlassian {
+        [Jira API] as jira_api
+        [Confluence API] as confluence_api
+    }
+    
+    component "GitHub" as github_ext {
+        [GitHub API] as github_api
+    }
+    
+    component "Groq Cloud" as groq_cloud {
+        [Groq API] as groq_api
+    }
+    
+    component "Google Cloud" as google_cloud {
+        [Gemini API] as gemini_api
+    }
+}
+
+' ============================================================================
+' CONNECTIONS - FRONTEND TO API
+' ============================================================================
+frontend --> rest_api : "HTTP Requests"
+frontend --> sse_client : "SSE Streaming"
+
+' ============================================================================
+' CONNECTIONS - API LAYER
+' ============================================================================
+rest_api --> orchestrator : "Proxy Sessions,\nDispatch, Stream"
+rest_api --> owner_agent : "Proxy Owner endpoints"
+rest_api --> architect_agent : "Proxy Architect endpoints"
+rest_api --> developer_agent : "Proxy Developer endpoints"
+rest_api --> storage_service : "Proxy Storage endpoints"
+
+mcp_hub --> atlassian_plugin : "Jira/Confluence tools"
+mcp_hub --> github_plugin : "GitHub tools"
+mcp_hub --> mcp_proxy : "GitHub MCP bridge"
+
+mcp_proxy --> github_ext : "GitHub API calls"
+
+' ============================================================================
+' CONNECTIONS - ORCHESTRATOR
+' ============================================================================
+orchestrator --> owner_agent : "POST /v1/conversation"
+orchestrator --> architect_agent : "POST /v1/execute"
+orchestrator --> developer_agent : "POST /v1/run"
+orchestrator --> storage_service : "Sessions, Projects"
+orchestrator --> vector_service : "Context retrieval"
+orchestrator --> mcp_hub : "Atlassian integration"
+orchestrator --> llm_gateway : "LLM calls"
+
+' ============================================================================
+' CONNECTIONS - AGENTS
+' ============================================================================
+owner_agent --> embeddings_service : "Generate embeddings"
+owner_agent --> vector_service : "Store/search vectors"
+owner_agent --> storage_service : "Persist conversations"
+owner_agent --> llm_gateway : "Gemini chat"
+owner_agent --> orchestrator : "MCP calls (via proxy)"
+
+architect_agent --> embeddings_service : "Generate embeddings"
+architect_agent --> llm_gateway : "Gemini chat"
+architect_agent --> postgres : "Store metadata"
+architect_agent --> minio : "Store documents"
+architect_agent --> qdrant : "Vector storage"
+
+developer_agent --> embeddings_service : "Generate embeddings"
+developer_agent --> qdrant : "RAG retrieval"
+developer_agent --> orchestrator : "MCP calls (via proxy)"
+
+' ============================================================================
+' CONNECTIONS - LLM GATEWAY
+' ============================================================================
+llm_gateway --> groq_service : "Route to Groq"
+llm_gateway --> gemini_service : "Route to Gemini"
+llm_gateway --> redis : "Cache responses"
+
+groq_service --> groq_cloud : "Groq API"
+groq_service --> redis : "Cache"
+
+gemini_service --> google_cloud : "Gemini API"
+gemini_service --> redis : "Cache"
+
+' ============================================================================
+' CONNECTIONS - DATA SERVICES
+' ============================================================================
+vector_service --> qdrant : "Upsert/Search"
+storage_service --> postgres : "SQL queries"
+storage_service --> minio : "Object storage"
+
+' ============================================================================
+' CONNECTIONS - MCP HUB TO EXTERNAL
+' ============================================================================
+atlassian_plugin --> atlassian : "Jira/Confluence API"
+github_plugin --> github_ext : "GitHub API (via proxy)"
+
+' ============================================================================
+' LEGEND
+' ============================================================================
+legend right
+    |= Color |= Layer |
+    | <back:LIGHTORANGE>   </back> | Frontend Layer |
+    | <back:LIGHTBLUE>     </back> | API Layer |
+    | <back:LIGHTGREEN>    </back> | Orchestration Layer |
+    | <back:LIGHTPURPLE>   </back> | Agent Layer |
+    | <back:LIGHTYELLOW>   </back> | LLM Gateway Layer |
+    | <back:LIGHTGRAY>     </back> | Data Services Layer |
+    | <back:WHITE>         </back> | Infrastructure Layer |
+    
+    **Debug Ports**
+    REST API: 5684 | Orchestrator: 5678
+    Owner: 5679 | Architect: 5682 | Developer: 5683
+    LLM Gateway: 5680 | Groq: 5688 | Gemini: 5689
+    Vector: 5685 | Storage: 5681 | Embeddings: 5686
+    MCP Hub: 5687
+    
+    **Total: 18 Services**
+    Frontend (1) + API (3) + Orchestration (1)
+    + Agents (3) + LLM (3) + Data (3) + Infra (4)
+endlegend
+
+@enduml
+
